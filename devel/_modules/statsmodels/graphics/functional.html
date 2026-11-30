@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.graphics.functional &#8212; statsmodels 0.16.0 (+3303)</title>
+    <title>statsmodels.graphics.functional &#8212; statsmodels 0.16.0 (+3307)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+3303)" />
+  <meta name="docsearch:version" content="0.16.0 (+3307)" />
     <meta name="docbuild:last-update" content="Nov 30, 2026"/>
   
     
@@ -563,8 +563,11 @@
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.compat.pandas</span><span class="w"> </span><span class="kn">import</span> <span class="n">deprecate_kwarg</span>
 
+<span class="kn">from</span><span class="w"> </span><span class="nn">concurrent.futures</span><span class="w"> </span><span class="kn">import</span> <span class="n">ProcessPoolExecutor</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">copy</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">itertools</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">multiprocessing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Pool</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy.optimize</span><span class="w"> </span><span class="kn">import</span> <span class="n">brute</span><span class="p">,</span> <span class="n">differential_evolution</span><span class="p">,</span> <span class="n">fmin</span>
@@ -575,7 +578,7 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.multivariate.pca</span><span class="w"> </span><span class="kn">import</span> <span class="n">PCA</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.nonparametric.kernel_density</span><span class="w"> </span><span class="kn">import</span> <span class="n">KDEMultivariate</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.rng_qrng</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_random_state</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">array_like</span><span class="p">,</span> <span class="n">string_like</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">array_like</span><span class="p">,</span> <span class="n">int_like</span><span class="p">,</span> <span class="n">string_like</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">.</span><span class="w"> </span><span class="kn">import</span> <span class="n">utils</span>
 
@@ -664,6 +667,68 @@
     <span class="k">else</span><span class="p">:</span>
         <span class="n">value</span> <span class="o">=</span> <span class="mf">1e6</span>
     <span class="k">return</span> <span class="n">value</span>
+
+
+<span class="n">_HDR_MAX_DEFAULT_JOBS</span> <span class="o">=</span> <span class="mi">8</span>
+<span class="n">_CPUINFO</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"/proc/cpuinfo"</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_usable_cpu_count</span><span class="p">():</span>
+<span class="w">    </span><span class="sd">"""Number of logical CPUs this process may run on (at least 1)."""</span>
+    <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">os</span><span class="p">,</span> <span class="s2">"process_cpu_count"</span><span class="p">):</span>  <span class="c1"># Python 3.13+</span>
+        <span class="n">count</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">process_cpu_count</span><span class="p">()</span>
+    <span class="k">elif</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">os</span><span class="p">,</span> <span class="s2">"sched_getaffinity"</span><span class="p">):</span>
+        <span class="n">count</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">sched_getaffinity</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">count</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">cpu_count</span><span class="p">()</span>
+    <span class="k">return</span> <span class="nb">max</span><span class="p">(</span><span class="n">count</span> <span class="ow">or</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_physical_cpu_count</span><span class="p">():</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Number of physical CPU cores, or None when it cannot be determined.</span>
+
+<span class="sd">    Uses psutil when it is installed, else the (physical id, core id) pairs</span>
+<span class="sd">    in /proc/cpuinfo on Linux.</span>
+<span class="sd">    """</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="kn">import</span><span class="w"> </span><span class="nn">psutil</span>
+    <span class="k">except</span> <span class="ne">ImportError</span><span class="p">:</span>
+        <span class="k">pass</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">count</span> <span class="o">=</span> <span class="n">psutil</span><span class="o">.</span><span class="n">cpu_count</span><span class="p">(</span><span class="n">logical</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">count</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">count</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">lines</span> <span class="o">=</span> <span class="n">_CPUINFO</span><span class="o">.</span><span class="n">read_text</span><span class="p">(</span><span class="n">encoding</span><span class="o">=</span><span class="s2">"ascii"</span><span class="p">,</span> <span class="n">errors</span><span class="o">=</span><span class="s2">"replace"</span><span class="p">)</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()</span>
+    <span class="k">except</span> <span class="ne">OSError</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="n">cores</span> <span class="o">=</span> <span class="nb">set</span><span class="p">()</span>
+    <span class="n">physical_id</span> <span class="o">=</span> <span class="n">core_id</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="k">for</span> <span class="n">line</span> <span class="ow">in</span> <span class="n">lines</span> <span class="o">+</span> <span class="p">[</span><span class="s2">""</span><span class="p">]:</span>
+        <span class="n">key</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">value</span> <span class="o">=</span> <span class="n">line</span><span class="o">.</span><span class="n">partition</span><span class="p">(</span><span class="s2">":"</span><span class="p">)</span>
+        <span class="n">key</span> <span class="o">=</span> <span class="n">key</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">key</span> <span class="o">==</span> <span class="s2">"physical id"</span><span class="p">:</span>
+            <span class="n">physical_id</span> <span class="o">=</span> <span class="n">value</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+        <span class="k">elif</span> <span class="n">key</span> <span class="o">==</span> <span class="s2">"core id"</span><span class="p">:</span>
+            <span class="n">core_id</span> <span class="o">=</span> <span class="n">value</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+        <span class="k">elif</span> <span class="ow">not</span> <span class="n">key</span><span class="p">:</span>  <span class="c1"># a blank line ends one processor's block</span>
+            <span class="k">if</span> <span class="n">core_id</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">cores</span><span class="o">.</span><span class="n">add</span><span class="p">((</span><span class="n">physical_id</span><span class="p">,</span> <span class="n">core_id</span><span class="p">))</span>
+            <span class="n">physical_id</span> <span class="o">=</span> <span class="n">core_id</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="k">return</span> <span class="nb">len</span><span class="p">(</span><span class="n">cores</span><span class="p">)</span> <span class="ow">or</span> <span class="kc">None</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_default_hdr_jobs</span><span class="p">():</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Default number of hdrboxplot worker processes.</span>
+
+<span class="sd">    The smaller of the number of physical CPU cores and 8, and never more</span>
+<span class="sd">    than the number of CPUs this process may use.</span>
+<span class="sd">    """</span>
+    <span class="n">usable</span> <span class="o">=</span> <span class="n">_usable_cpu_count</span><span class="p">()</span>
+    <span class="n">physical</span> <span class="o">=</span> <span class="n">_physical_cpu_count</span><span class="p">()</span> <span class="ow">or</span> <span class="n">usable</span>
+    <span class="k">return</span> <span class="nb">max</span><span class="p">(</span><span class="nb">min</span><span class="p">(</span><span class="n">physical</span><span class="p">,</span> <span class="n">usable</span><span class="p">,</span> <span class="n">_HDR_MAX_DEFAULT_JOBS</span><span class="p">),</span> <span class="mi">1</span><span class="p">)</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_min_max_band</span><span class="p">(</span><span class="n">args</span><span class="p">):</span>
@@ -755,6 +820,7 @@
     <span class="n">rng</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
     <span class="o">*</span><span class="p">,</span>
     <span class="n">kernel_rng</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+    <span class="n">n_jobs</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <span class="p">):</span>
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    High Density Region boxplot</span>
@@ -832,6 +898,16 @@
 
 <span class="sd">           kernel_seed has been deprecated. In-line with SPEC-007, use</span>
 <span class="sd">           kernel_rng for passing a random number generator or seed.</span>
+<span class="sd">    n_jobs : int, optional</span>
+<span class="sd">        Number of worker processes used to find the quantile band curves.</span>
+<span class="sd">        If None (default), the smaller of the number of physical CPU cores</span>
+<span class="sd">        and 8, and never more than the number of CPUs available to the</span>
+<span class="sd">        process. If 1, the curves are computed in the calling process and</span>
+<span class="sd">        no worker processes are started. The results do not depend on</span>
+<span class="sd">        `n_jobs`. If a worker process dies, ``hdrboxplot`` raises</span>
+<span class="sd">        ``concurrent.futures.process.BrokenProcessPool``.</span>
+
+<span class="sd">        .. versionadded:: 0.16.0</span>
 
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
@@ -931,6 +1007,12 @@
 
 <span class="sd">    .. plot:: plots/graphics_functional_hdrboxplot.py</span>
 <span class="sd">    """</span>
+    <span class="n">n_jobs</span> <span class="o">=</span> <span class="n">int_like</span><span class="p">(</span><span class="n">n_jobs</span><span class="p">,</span> <span class="s2">"n_jobs"</span><span class="p">,</span> <span class="n">optional</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">n_jobs</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">n_jobs</span> <span class="o">=</span> <span class="n">_default_hdr_jobs</span><span class="p">()</span>
+    <span class="k">elif</span> <span class="n">n_jobs</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"n_jobs must be a positive integer or None, got </span><span class="si">{</span><span class="n">n_jobs</span><span class="si">}</span><span class="s2">."</span><span class="p">)</span>
+
     <span class="n">fig</span><span class="p">,</span> <span class="n">ax</span> <span class="o">=</span> <span class="n">utils</span><span class="o">.</span><span class="n">create_mpl_ax</span><span class="p">(</span><span class="n">ax</span><span class="p">)</span>
 
     <span class="n">rng</span> <span class="o">=</span> <span class="n">check_random_state</span><span class="p">(</span><span class="n">rng</span><span class="p">)</span>
@@ -1027,14 +1109,28 @@
             <span class="n">max_pdf</span> <span class="o">=</span> <span class="mf">1e6</span>
         <span class="n">band</span> <span class="o">=</span> <span class="p">[</span><span class="n">min_pdf</span><span class="p">,</span> <span class="n">max_pdf</span><span class="p">]</span>
 
-        <span class="n">pool</span> <span class="o">=</span> <span class="n">Pool</span><span class="p">()</span>
-        <span class="n">data</span> <span class="o">=</span> <span class="nb">zip</span><span class="p">(</span>
-            <span class="nb">range</span><span class="p">(</span><span class="n">dim</span><span class="p">),</span>
-            <span class="n">itertools</span><span class="o">.</span><span class="n">repeat</span><span class="p">((</span><span class="n">band</span><span class="p">,</span> <span class="n">pca</span><span class="p">,</span> <span class="n">bounds</span><span class="p">,</span> <span class="n">ks_gaussian</span><span class="p">,</span> <span class="n">use_brute</span><span class="p">,</span> <span class="n">rng</span><span class="p">)),</span>
-        <span class="p">)</span>
-        <span class="n">band_quantiles</span> <span class="o">=</span> <span class="n">pool</span><span class="o">.</span><span class="n">map</span><span class="p">(</span><span class="n">_min_max_band</span><span class="p">,</span> <span class="n">data</span><span class="p">)</span>
-        <span class="n">pool</span><span class="o">.</span><span class="n">terminate</span><span class="p">()</span>
-        <span class="n">pool</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+        <span class="n">shared</span> <span class="o">=</span> <span class="p">(</span><span class="n">band</span><span class="p">,</span> <span class="n">pca</span><span class="p">,</span> <span class="n">bounds</span><span class="p">,</span> <span class="n">ks_gaussian</span><span class="p">,</span> <span class="n">use_brute</span><span class="p">,</span> <span class="n">rng</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">n_jobs</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="c1"># Each task gets its own copy of the shared arguments, as each</span>
+            <span class="c1"># task in a pool does, so the results do not depend on n_jobs.</span>
+            <span class="n">band_quantiles</span> <span class="o">=</span> <span class="p">[</span>
+                <span class="n">_min_max_band</span><span class="p">((</span><span class="n">idx</span><span class="p">,</span> <span class="n">copy</span><span class="o">.</span><span class="n">deepcopy</span><span class="p">(</span><span class="n">shared</span><span class="p">)))</span> <span class="k">for</span> <span class="n">idx</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">dim</span><span class="p">)</span>
+            <span class="p">]</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="c1"># chunksize=1: tasks in one chunk would share one unpickled copy</span>
+            <span class="c1"># of rng, which would make the results depend on n_jobs.</span>
+            <span class="c1"># ProcessPoolExecutor rather than multiprocessing.Pool: if a</span>
+            <span class="c1"># worker dies (killed, or failing to import in a fresh</span>
+            <span class="c1"># interpreter), the executor raises BrokenProcessPool, while</span>
+            <span class="c1"># Pool replaces the worker, loses its task and waits forever.</span>
+            <span class="k">with</span> <span class="n">ProcessPoolExecutor</span><span class="p">(</span><span class="n">max_workers</span><span class="o">=</span><span class="nb">min</span><span class="p">(</span><span class="n">n_jobs</span><span class="p">,</span> <span class="n">dim</span><span class="p">))</span> <span class="k">as</span> <span class="n">executor</span><span class="p">:</span>
+                <span class="n">band_quantiles</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span>
+                    <span class="n">executor</span><span class="o">.</span><span class="n">map</span><span class="p">(</span>
+                        <span class="n">_min_max_band</span><span class="p">,</span>
+                        <span class="nb">zip</span><span class="p">(</span><span class="nb">range</span><span class="p">(</span><span class="n">dim</span><span class="p">),</span> <span class="n">itertools</span><span class="o">.</span><span class="n">repeat</span><span class="p">(</span><span class="n">shared</span><span class="p">)),</span>
+                        <span class="n">chunksize</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
+                    <span class="p">)</span>
+                <span class="p">)</span>
 
         <span class="n">band_quantiles</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="nb">zip</span><span class="p">(</span><span class="o">*</span><span class="n">band_quantiles</span><span class="p">,</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
 
