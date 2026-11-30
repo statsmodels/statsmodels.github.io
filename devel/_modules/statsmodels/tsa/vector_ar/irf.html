@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tsa.vector_ar.irf &#8212; statsmodels 0.16.0 (+3368)</title>
+    <title>statsmodels.tsa.vector_ar.irf &#8212; statsmodels 0.16.0 (+3379)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+3368)" />
+  <meta name="docsearch:version" content="0.16.0 (+3379)" />
     <meta name="docbuild:last-update" content="Nov 30, 2026"/>
   
     
@@ -1236,7 +1236,21 @@
 <span class="sd">        svar : bool, optional</span>
 <span class="sd">            Use structural IRFs. The default is False.</span>
 <span class="sd">        repl : int, optional</span>
-<span class="sd">            Number of MC replications. The default is 1000.</span>
+<span class="sd">            Number of MC replications. The default is 1000. With fewer than</span>
+<span class="sd">            `periods` replications, the covariance matrix of the simulated</span>
+<span class="sd">            responses after the impact period (see Notes) has rank</span>
+<span class="sd">            ``repl - 1`` at most, so its ``periods - repl + 1`` smallest</span>
+<span class="sd">            eigenvalues are zero, and their eigenvectors are not determined.</span>
+<span class="sd">            The band of the largest eigenvalue is still determined; a</span>
+<span class="sd">            `component` that selects one of the zero eigenvalues raises a</span>
+<span class="sd">            ``ValueError``.</span>
+
+<span class="sd">            .. versionchanged:: 0.16.0</span>
+
+<span class="sd">               With fewer than `periods` replications, the eigenvectors of</span>
+<span class="sd">               the zero eigenvalues, which the band does not use, are no</span>
+<span class="sd">               longer cast to real numbers, which could issue a</span>
+<span class="sd">               ``ComplexWarning``.</span>
 <span class="sd">        signif : float, optional</span>
 <span class="sd">            Significance level for the confidence interval, between 0 and</span>
 <span class="sd">            1. The default is 0.05, giving a 95% confidence interval.</span>
@@ -1270,6 +1284,11 @@
 <span class="sd">               component could be rejected and a value of periods or more</span>
 <span class="sd">               could pass the check. Negative values select eigenvalues</span>
 <span class="sd">               from the end; they are deprecated and issue a FutureWarning.</span>
+
+<span class="sd">               With fewer than `periods` replications, a value that selects</span>
+<span class="sd">               one of the zero eigenvalues (see `repl`) raises a</span>
+<span class="sd">               ``ValueError``. The band used one of their eigenvectors,</span>
+<span class="sd">               which are not determined.</span>
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
@@ -1313,18 +1332,35 @@
                     <span class="s2">"Component array must be "</span> <span class="o">+</span> <span class="nb">str</span><span class="p">(</span><span class="n">neqs</span><span class="p">)</span> <span class="o">+</span> <span class="s2">" x "</span> <span class="o">+</span> <span class="nb">str</span><span class="p">(</span><span class="n">neqs</span><span class="p">)</span>
                 <span class="p">)</span>
             <span class="n">k</span> <span class="o">=</span> <span class="n">_check_component</span><span class="p">(</span><span class="n">component</span><span class="p">,</span> <span class="n">periods</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">repl</span> <span class="o">&lt;</span> <span class="n">periods</span><span class="p">:</span>
+                <span class="c1"># The covariance of repl simulated responses is positive</span>
+                <span class="c1"># semidefinite with rank repl - 1 at most: its periods - repl + 1</span>
+                <span class="c1"># smallest eigenvalues are zero and their eigenvectors are not</span>
+                <span class="c1"># determined</span>
+                <span class="n">n_zero</span> <span class="o">=</span> <span class="n">periods</span> <span class="o">-</span> <span class="n">repl</span> <span class="o">+</span> <span class="mi">1</span>
+                <span class="n">zero</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">argsort</span><span class="p">(</span><span class="n">eigva</span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">axis</span><span class="o">=-</span><span class="mi">1</span><span class="p">)[</span><span class="o">...</span><span class="p">,</span> <span class="p">:</span><span class="n">n_zero</span><span class="p">]</span>
+                <span class="n">selects_zero</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">zero</span> <span class="o">==</span> <span class="n">np</span><span class="o">.</span><span class="n">mod</span><span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">periods</span><span class="p">)[</span><span class="o">...</span><span class="p">,</span> <span class="kc">None</span><span class="p">],</span> <span class="n">axis</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">selects_zero</span><span class="p">):</span>
+                    <span class="n">i</span><span class="p">,</span> <span class="n">j</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">argwhere</span><span class="p">(</span><span class="n">selects_zero</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+                    <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"component[</span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">j</span><span class="si">}</span><span class="s2">] = </span><span class="si">{</span><span class="n">k</span><span class="p">[</span><span class="n">i</span><span class="p">,</span><span class="w"> </span><span class="n">j</span><span class="p">]</span><span class="si">}</span><span class="s2"> selects one of the "</span>
+                        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">n_zero</span><span class="si">}</span><span class="s2"> zero eigenvalues of the covariance matrix of the "</span>
+                        <span class="s2">"simulated responses, whose eigenvectors are not "</span>
+                        <span class="sa">f</span><span class="s2">"determined for repl &lt; periods = </span><span class="si">{</span><span class="n">periods</span><span class="si">}</span><span class="s2">. Select one "</span>
+                        <span class="sa">f</span><span class="s2">"of the other </span><span class="si">{</span><span class="n">repl</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mi">1</span><span class="si">}</span><span class="s2"> eigenvalues or increase repl."</span>
+                    <span class="p">)</span>
 
-        <span class="c1"># here take the kth column of W, which we determine by finding the largest eigenvalue of the covaraince matrix</span>
+        <span class="c1"># The band uses the k-th column of W, the eigenvector of the k-th</span>
+        <span class="c1"># eigenvalue. W is complex only if the covariance matrix has a repeated</span>
+        <span class="c1"># zero eigenvalue (repl &lt; periods), whose eigenvectors can be complex;</span>
+        <span class="c1"># the eigenvector of a simple eigenvalue, such as the largest, is real</span>
         <span class="n">lower</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">irfs</span><span class="p">)</span>
         <span class="n">upper</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">irfs</span><span class="p">)</span>
         <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">neqs</span><span class="p">):</span>
             <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">neqs</span><span class="p">):</span>
-                <span class="n">lower</span><span class="p">[</span><span class="mi">1</span><span class="p">:,</span> <span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="o">=</span> <span class="n">irfs</span><span class="p">[</span><span class="mi">1</span><span class="p">:,</span> <span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="o">+</span> <span class="n">W</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="p">:,</span> <span class="n">k</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]]</span> <span class="o">*</span> <span class="n">q</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span>
-                    <span class="n">eigva</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="n">k</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]]</span>
-                <span class="p">)</span>
-                <span class="n">upper</span><span class="p">[</span><span class="mi">1</span><span class="p">:,</span> <span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="o">=</span> <span class="n">irfs</span><span class="p">[</span><span class="mi">1</span><span class="p">:,</span> <span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="o">-</span> <span class="n">W</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="p">:,</span> <span class="n">k</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]]</span> <span class="o">*</span> <span class="n">q</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span>
-                    <span class="n">eigva</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="n">k</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]]</span>
-                <span class="p">)</span>
+                <span class="n">w</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">real</span><span class="p">(</span><span class="n">W</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="p">:,</span> <span class="n">k</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]])</span> <span class="o">*</span> <span class="n">q</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">eigva</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="n">k</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]])</span>
+                <span class="n">lower</span><span class="p">[</span><span class="mi">1</span><span class="p">:,</span> <span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="o">=</span> <span class="n">irfs</span><span class="p">[</span><span class="mi">1</span><span class="p">:,</span> <span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="o">+</span> <span class="n">w</span>
+                <span class="n">upper</span><span class="p">[</span><span class="mi">1</span><span class="p">:,</span> <span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="o">=</span> <span class="n">irfs</span><span class="p">[</span><span class="mi">1</span><span class="p">:,</span> <span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="o">-</span> <span class="n">w</span>
 
         <span class="k">return</span> <span class="n">ErrorBand</span><span class="p">(</span><span class="n">lower</span><span class="p">,</span> <span class="n">upper</span><span class="p">)</span></div>
 
@@ -1673,9 +1709,10 @@
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
 <span class="sd">        W : ndarray</span>
-<span class="sd">            Array of eigenvectors.</span>
+<span class="sd">            Array of eigenvectors. It is complex if an eigenvector is: the</span>
+<span class="sd">            eigenvectors of a repeated eigenvalue can be.</span>
 <span class="sd">        eigva : ndarray</span>
-<span class="sd">            Array of eigenvalues.</span>
+<span class="sd">            Array of eigenvalues, real.</span>
 <span class="sd">        k : ndarray</span>
 <span class="sd">            Matrix indicating the column number of the largest eigenvalue</span>
 <span class="sd">            for each c_i,j.</span>
@@ -1688,15 +1725,19 @@
             <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">neqs</span><span class="p">):</span>
                 <span class="n">cov_hold</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="p">:,</span> <span class="p">:]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">cov</span><span class="p">(</span><span class="n">irf_resim</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">:,</span> <span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">],</span> <span class="n">rowvar</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
 
-        <span class="n">W</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">neqs</span><span class="p">,</span> <span class="n">neqs</span><span class="p">,</span> <span class="n">periods</span><span class="p">,</span> <span class="n">periods</span><span class="p">))</span>
+        <span class="n">W</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">neqs</span><span class="p">,</span> <span class="n">neqs</span><span class="p">,</span> <span class="n">periods</span><span class="p">,</span> <span class="n">periods</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">complex</span><span class="p">)</span>
         <span class="n">eigva</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">neqs</span><span class="p">,</span> <span class="n">neqs</span><span class="p">,</span> <span class="n">periods</span><span class="p">,</span> <span class="mi">1</span><span class="p">))</span>
         <span class="n">k</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">neqs</span><span class="p">,</span> <span class="n">neqs</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">int</span><span class="p">)</span>
 
         <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">neqs</span><span class="p">):</span>
             <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">neqs</span><span class="p">):</span>
-                <span class="n">W</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="p">:,</span> <span class="p">:],</span> <span class="n">eigva</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="p">:,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">k</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="o">=</span> <span class="n">util</span><span class="o">.</span><span class="n">eigval_decomp</span><span class="p">(</span>
+                <span class="n">W</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="p">:,</span> <span class="p">:],</span> <span class="n">eigva_ij</span><span class="p">,</span> <span class="n">k</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="o">=</span> <span class="n">util</span><span class="o">.</span><span class="n">eigval_decomp</span><span class="p">(</span>
                     <span class="n">cov_hold</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="p">:,</span> <span class="p">:]</span>
                 <span class="p">)</span>
+                <span class="c1"># the eigenvalues of a symmetric matrix are real</span>
+                <span class="n">eigva</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">,</span> <span class="p">:,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">real</span><span class="p">(</span><span class="n">eigva_ij</span><span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">W</span><span class="o">.</span><span class="n">imag</span><span class="p">):</span>
+            <span class="n">W</span> <span class="o">=</span> <span class="n">W</span><span class="o">.</span><span class="n">real</span>
         <span class="k">return</span> <span class="n">W</span><span class="p">,</span> <span class="n">eigva</span><span class="p">,</span> <span class="n">k</span>
 
 <div class="viewcode-block" id="IRAnalysis.G">
