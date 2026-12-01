@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.stats.inter_rater &#8212; statsmodels 0.16.0 (+3433)</title>
+    <title>statsmodels.stats.inter_rater &#8212; statsmodels 0.16.0 (+3441)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+3433)" />
+  <meta name="docsearch:version" content="0.16.0 (+3441)" />
     <meta name="docbuild:last-update" content="Dec 01, 2026"/>
   
     
@@ -568,7 +568,8 @@
 
 <span class="sd">Notes</span>
 <span class="sd">-----</span>
-<span class="sd">Contains fleiss_kappa, cohens_kappa and krippendorff_alpha.</span>
+<span class="sd">Contains fleiss_kappa, cohens_kappa, krippendorff_alpha and</span>
+<span class="sd">krippendorff_alpha_bootstrap.</span>
 
 <span class="sd">aggregate_raters:</span>
 <span class="sd">    helper function to get data into fleiss_kappa format</span>
@@ -593,10 +594,20 @@
 <span class="sd">see also R package irr</span>
 <span class="sd">"""</span>
 
+<span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">ClassVar</span>
+
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">stats</span>  <span class="c1"># get rid of this? need only norm.sf</span>
 
-<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">array_like</span><span class="p">,</span> <span class="n">string_like</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.stats.base</span><span class="w"> </span><span class="kn">import</span> <span class="n">LimitedIterationMixin</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.rng_qrng</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_random_state</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">array_like</span><span class="p">,</span>
+    <span class="n">float_like</span><span class="p">,</span>
+    <span class="n">int_like</span><span class="p">,</span>
+    <span class="n">string_like</span><span class="p">,</span>
+<span class="p">)</span>
 
 
 <span class="k">class</span><span class="w"> </span><span class="nc">ResultsBunch</span><span class="p">(</span><span class="nb">dict</span><span class="p">):</span>
@@ -865,6 +876,83 @@
 
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_krippendorff_prepare</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">level</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Validate the ratings and count them by subject and value.</span>
+
+<span class="sd">    Returns ``(counts, n_ratings, values)`` for the subjects with at least</span>
+<span class="sd">    two ratings, or None if alpha is undefined because there are no such</span>
+<span class="sd">    subjects or their ratings take a single value.</span>
+<span class="sd">    """</span>
+    <span class="n">data</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="s2">"data"</span><span class="p">,</span> <span class="n">maxdim</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">data</span><span class="o">.</span><span class="n">ndim</span> <span class="o">!=</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"data must be a 2-d array of subjects by raters, got a </span><span class="si">{</span><span class="n">data</span><span class="o">.</span><span class="n">ndim</span><span class="si">}</span><span class="s2">-d array"</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">isinf</span><span class="p">(</span><span class="n">data</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"data must not contain inf; code missing ratings as nan"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">level</span> <span class="o">==</span> <span class="s2">"ratio"</span> <span class="ow">and</span> <span class="p">(</span><span class="n">data</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"ratings must be nonnegative for level='ratio'"</span><span class="p">)</span>
+
+    <span class="n">observed</span> <span class="o">=</span> <span class="o">~</span><span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
+    <span class="n">n_ratings</span> <span class="o">=</span> <span class="n">observed</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+    <span class="c1"># a subject with fewer than two ratings has no pair of ratings to compare</span>
+    <span class="n">pairable</span> <span class="o">=</span> <span class="n">n_ratings</span> <span class="o">&gt;=</span> <span class="mi">2</span>
+    <span class="n">data</span> <span class="o">=</span> <span class="n">data</span><span class="p">[</span><span class="n">pairable</span><span class="p">]</span>
+    <span class="n">observed</span> <span class="o">=</span> <span class="n">observed</span><span class="p">[</span><span class="n">pairable</span><span class="p">]</span>
+    <span class="n">n_ratings</span> <span class="o">=</span> <span class="n">n_ratings</span><span class="p">[</span><span class="n">pairable</span><span class="p">]</span>
+    <span class="k">if</span> <span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+
+    <span class="n">values</span><span class="p">,</span> <span class="n">codes</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="n">data</span><span class="p">[</span><span class="n">observed</span><span class="p">],</span> <span class="n">return_inverse</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="c1"># counts[u, c]: number of ratings of subject u equal to values[c]</span>
+    <span class="n">counts</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)))</span>
+    <span class="n">np</span><span class="o">.</span><span class="n">add</span><span class="o">.</span><span class="n">at</span><span class="p">(</span><span class="n">counts</span><span class="p">,</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nonzero</span><span class="p">(</span><span class="n">observed</span><span class="p">)[</span><span class="mi">0</span><span class="p">],</span> <span class="n">codes</span><span class="p">),</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">counts</span><span class="p">,</span> <span class="n">n_ratings</span><span class="p">,</span> <span class="n">values</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_krippendorff_from_counts</span><span class="p">(</span><span class="n">counts</span><span class="p">,</span> <span class="n">n_ratings</span><span class="p">,</span> <span class="n">values</span><span class="p">,</span> <span class="n">level</span><span class="p">,</span> <span class="n">freq</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Krippendorff's alpha from the counts of ``_krippendorff_prepare``.</span>
+
+<span class="sd">    ``freq`` gives the number of times each subject is used, as in a</span>
+<span class="sd">    bootstrap sample of the subjects. The default uses each subject once.</span>
+<span class="sd">    """</span>
+    <span class="c1"># coincidence matrix: sum over subjects of</span>
+    <span class="c1"># (n_uc * n_uk - [c == k] * n_uc) / (m_u - 1)</span>
+    <span class="n">weights</span> <span class="o">=</span> <span class="n">counts</span> <span class="o">/</span> <span class="p">(</span><span class="n">n_ratings</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">]</span>
+    <span class="k">if</span> <span class="n">freq</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">weights</span> <span class="o">=</span> <span class="n">weights</span> <span class="o">*</span> <span class="n">freq</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span>
+    <span class="n">coincidence</span> <span class="o">=</span> <span class="n">counts</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">weights</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">weights</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span>
+    <span class="n">n_c</span> <span class="o">=</span> <span class="n">coincidence</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+    <span class="n">n</span> <span class="o">=</span> <span class="n">n_c</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+
+    <span class="k">if</span> <span class="n">level</span> <span class="o">==</span> <span class="s2">"nominal"</span><span class="p">:</span>
+        <span class="n">delta2</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">))</span>
+    <span class="k">elif</span> <span class="n">level</span> <span class="o">==</span> <span class="s2">"ordinal"</span><span class="p">:</span>
+        <span class="c1"># with midpoints cumsum(n)_c - n_c / 2, the difference of two</span>
+        <span class="c1"># midpoints is sum_{g=c}^{k} n_g - (n_c + n_k) / 2</span>
+        <span class="n">midpoint</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">n_c</span><span class="p">)</span> <span class="o">-</span> <span class="n">n_c</span> <span class="o">/</span> <span class="mi">2</span>
+        <span class="n">delta2</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">subtract</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">midpoint</span><span class="p">,</span> <span class="n">midpoint</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span>
+    <span class="k">elif</span> <span class="n">level</span> <span class="o">==</span> <span class="s2">"interval"</span><span class="p">:</span>
+        <span class="n">delta2</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">subtract</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">values</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">diff</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">subtract</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">values</span><span class="p">)</span>
+        <span class="n">total</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">add</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">values</span><span class="p">)</span>
+        <span class="c1"># c + k is 0 only for c = k = 0, where the difference is 0</span>
+        <span class="n">ratio</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">divide</span><span class="p">(</span><span class="n">diff</span><span class="p">,</span> <span class="n">total</span><span class="p">,</span> <span class="n">out</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">zeros_like</span><span class="p">(</span><span class="n">diff</span><span class="p">),</span> <span class="n">where</span><span class="o">=</span><span class="n">total</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
+        <span class="n">delta2</span> <span class="o">=</span> <span class="n">ratio</span><span class="o">**</span><span class="mi">2</span>
+
+    <span class="n">d_observed</span> <span class="o">=</span> <span class="p">(</span><span class="n">coincidence</span> <span class="o">*</span> <span class="n">delta2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+    <span class="n">d_expected</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">n_c</span><span class="p">,</span> <span class="n">n_c</span><span class="p">)</span> <span class="o">*</span> <span class="n">delta2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">d_expected</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="c1"># a bootstrap sample can contain a single value</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+    <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="mf">1.0</span> <span class="o">-</span> <span class="p">(</span><span class="n">n</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">d_observed</span> <span class="o">/</span> <span class="n">d_expected</span><span class="p">)</span>
+
+
 <div class="viewcode-block" id="krippendorff_alpha">
 <a class="viewcode-back" href="../../../generated/statsmodels.stats.inter_rater.krippendorff_alpha.html#statsmodels.stats.inter_rater.krippendorff_alpha">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">krippendorff_alpha</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="s2">"nominal"</span><span class="p">):</span>
@@ -981,62 +1069,195 @@
 <span class="sd">    &gt;&gt;&gt; round(krippendorff_alpha(ratings.T), 3)</span>
 <span class="sd">    -0.112</span>
 <span class="sd">    """</span>
-    <span class="n">data</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="s2">"data"</span><span class="p">,</span> <span class="n">maxdim</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
-    <span class="k">if</span> <span class="n">data</span><span class="o">.</span><span class="n">ndim</span> <span class="o">!=</span> <span class="mi">2</span><span class="p">:</span>
-        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
-            <span class="sa">f</span><span class="s2">"data must be a 2-d array of subjects by raters, got a </span><span class="si">{</span><span class="n">data</span><span class="o">.</span><span class="n">ndim</span><span class="si">}</span><span class="s2">-d array"</span>
-        <span class="p">)</span>
     <span class="n">level</span> <span class="o">=</span> <span class="n">string_like</span><span class="p">(</span>
         <span class="n">level</span><span class="p">,</span> <span class="s2">"level"</span><span class="p">,</span> <span class="n">options</span><span class="o">=</span><span class="p">(</span><span class="s2">"nominal"</span><span class="p">,</span> <span class="s2">"ordinal"</span><span class="p">,</span> <span class="s2">"interval"</span><span class="p">,</span> <span class="s2">"ratio"</span><span class="p">)</span>
     <span class="p">)</span>
-    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">isinf</span><span class="p">(</span><span class="n">data</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
-        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"data must not contain inf; code missing ratings as nan"</span><span class="p">)</span>
-    <span class="k">if</span> <span class="n">level</span> <span class="o">==</span> <span class="s2">"ratio"</span> <span class="ow">and</span> <span class="p">(</span><span class="n">data</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
-        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"ratings must be nonnegative for level='ratio'"</span><span class="p">)</span>
-
-    <span class="n">observed</span> <span class="o">=</span> <span class="o">~</span><span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
-    <span class="n">n_ratings</span> <span class="o">=</span> <span class="n">observed</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
-    <span class="c1"># a subject with fewer than two ratings has no pair of ratings to compare</span>
-    <span class="n">pairable</span> <span class="o">=</span> <span class="n">n_ratings</span> <span class="o">&gt;=</span> <span class="mi">2</span>
-    <span class="n">data</span> <span class="o">=</span> <span class="n">data</span><span class="p">[</span><span class="n">pairable</span><span class="p">]</span>
-    <span class="n">observed</span> <span class="o">=</span> <span class="n">observed</span><span class="p">[</span><span class="n">pairable</span><span class="p">]</span>
-    <span class="n">n_ratings</span> <span class="o">=</span> <span class="n">n_ratings</span><span class="p">[</span><span class="n">pairable</span><span class="p">]</span>
-    <span class="k">if</span> <span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+    <span class="n">prepared</span> <span class="o">=</span> <span class="n">_krippendorff_prepare</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">level</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">prepared</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+    <span class="k">return</span> <span class="n">_krippendorff_from_counts</span><span class="p">(</span><span class="o">*</span><span class="n">prepared</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="n">level</span><span class="p">)</span></div>
 
-    <span class="n">values</span><span class="p">,</span> <span class="n">codes</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="n">data</span><span class="p">[</span><span class="n">observed</span><span class="p">],</span> <span class="n">return_inverse</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
-        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
-    <span class="c1"># counts[u, c]: number of ratings of subject u equal to values[c]</span>
-    <span class="n">counts</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">)))</span>
-    <span class="n">np</span><span class="o">.</span><span class="n">add</span><span class="o">.</span><span class="n">at</span><span class="p">(</span><span class="n">counts</span><span class="p">,</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">nonzero</span><span class="p">(</span><span class="n">observed</span><span class="p">)[</span><span class="mi">0</span><span class="p">],</span> <span class="n">codes</span><span class="p">),</span> <span class="mi">1</span><span class="p">)</span>
 
-    <span class="c1"># coincidence matrix: sum over subjects of</span>
-    <span class="c1"># (n_uc * n_uk - [c == k] * n_uc) / (m_u - 1)</span>
-    <span class="n">weights</span> <span class="o">=</span> <span class="n">counts</span> <span class="o">/</span> <span class="p">(</span><span class="n">n_ratings</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">]</span>
-    <span class="n">coincidence</span> <span class="o">=</span> <span class="n">counts</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">weights</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">weights</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span>
-    <span class="n">n_c</span> <span class="o">=</span> <span class="n">coincidence</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
-    <span class="n">n</span> <span class="o">=</span> <span class="n">n_c</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
 
-    <span class="k">if</span> <span class="n">level</span> <span class="o">==</span> <span class="s2">"nominal"</span><span class="p">:</span>
-        <span class="n">delta2</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">values</span><span class="p">))</span>
-    <span class="k">elif</span> <span class="n">level</span> <span class="o">==</span> <span class="s2">"ordinal"</span><span class="p">:</span>
-        <span class="c1"># with midpoints cumsum(n)_c - n_c / 2, the difference of two</span>
-        <span class="c1"># midpoints is sum_{g=c}^{k} n_g - (n_c + n_k) / 2</span>
-        <span class="n">midpoint</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">n_c</span><span class="p">)</span> <span class="o">-</span> <span class="n">n_c</span> <span class="o">/</span> <span class="mi">2</span>
-        <span class="n">delta2</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">subtract</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">midpoint</span><span class="p">,</span> <span class="n">midpoint</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span>
-    <span class="k">elif</span> <span class="n">level</span> <span class="o">==</span> <span class="s2">"interval"</span><span class="p">:</span>
-        <span class="n">delta2</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">subtract</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">values</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span>
+<div class="viewcode-block" id="KrippendorffAlphaBootstrapResult">
+<a class="viewcode-back" href="../../../generated/statsmodels.stats.inter_rater.KrippendorffAlphaBootstrapResult.html#statsmodels.stats.inter_rater.KrippendorffAlphaBootstrapResult">[docs]</a>
+<span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">slots</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">KrippendorffAlphaBootstrapResult</span><span class="p">(</span><span class="n">LimitedIterationMixin</span><span class="p">[</span><span class="nb">float</span><span class="p">]):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Result of :func:`krippendorff_alpha_bootstrap`.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    statistic : float</span>
+<span class="sd">        Krippendorff's alpha of the data, as returned by</span>
+<span class="sd">        :func:`krippendorff_alpha`.</span>
+<span class="sd">    ci_low : float</span>
+<span class="sd">        Lower limit of the percentile bootstrap confidence interval.</span>
+<span class="sd">    ci_upp : float</span>
+<span class="sd">        Upper limit of the percentile bootstrap confidence interval.</span>
+<span class="sd">    bootstrap : ndarray</span>
+<span class="sd">        Alpha of each bootstrap sample. It is ``nan`` for a sample in which</span>
+<span class="sd">        alpha is undefined, for example because all its ratings are equal.</span>
+<span class="sd">    nboot_valid : int</span>
+<span class="sd">        Number of bootstrap samples with a defined alpha, which are the ones</span>
+<span class="sd">        used for the confidence interval.</span>
+<span class="sd">    alpha : float</span>
+<span class="sd">        Significance level; the coverage of the interval is ``1 - alpha``.</span>
+
+<span class="sd">    Notes</span>
+<span class="sd">    -----</span>
+<span class="sd">    Unpacks as ``statistic, ci_low, ci_upp = result``. Other values are only</span>
+<span class="sd">    accessible using attributes.</span>
+<span class="sd">    """</span>
+
+    <span class="n">_iter_fields</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]]</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"statistic"</span><span class="p">,</span> <span class="s2">"ci_low"</span><span class="p">,</span> <span class="s2">"ci_upp"</span><span class="p">)</span>
+
+    <span class="n">statistic</span><span class="p">:</span> <span class="nb">float</span>
+    <span class="n">ci_low</span><span class="p">:</span> <span class="nb">float</span>
+    <span class="n">ci_upp</span><span class="p">:</span> <span class="nb">float</span>
+    <span class="n">bootstrap</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span>
+    <span class="n">nboot_valid</span><span class="p">:</span> <span class="nb">int</span>
+    <span class="n">alpha</span><span class="p">:</span> <span class="nb">float</span></div>
+
+
+
+<div class="viewcode-block" id="krippendorff_alpha_bootstrap">
+<a class="viewcode-back" href="../../../generated/statsmodels.stats.inter_rater.krippendorff_alpha_bootstrap.html#statsmodels.stats.inter_rater.krippendorff_alpha_bootstrap">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">krippendorff_alpha_bootstrap</span><span class="p">(</span>
+    <span class="n">data</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="s2">"nominal"</span><span class="p">,</span> <span class="n">nboot</span><span class="o">=</span><span class="mi">1000</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">rng</span><span class="o">=</span><span class="kc">None</span>
+<span class="p">):</span>
+<span class="w">    </span><span class="sa">r</span><span class="sd">"""</span>
+<span class="sd">    Krippendorff's alpha with a bootstrap confidence interval.</span>
+
+<span class="sd">    The subjects are resampled with replacement, keeping all ratings of a</span>
+<span class="sd">    subject together, and alpha is computed for each sample. The interval</span>
+<span class="sd">    is given by the ``alpha / 2`` and ``1 - alpha / 2`` quantiles of these</span>
+<span class="sd">    values.</span>
+
+<span class="sd">    .. versionadded:: 0.16.0</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    data : array_like</span>
+<span class="sd">        Numeric ratings in a 2-D array with subjects in rows and raters in</span>
+<span class="sd">        columns, with missing ratings coded as ``nan``, as in</span>
+<span class="sd">        :func:`krippendorff_alpha`.</span>
+<span class="sd">    level : {"nominal", "ordinal", "interval", "ratio"}, optional</span>
+<span class="sd">        Level of measurement of the ratings, as in :func:`krippendorff_alpha`.</span>
+<span class="sd">        The default is "nominal".</span>
+<span class="sd">    nboot : int, optional</span>
+<span class="sd">        Number of bootstrap samples. The default is 1000.</span>
+<span class="sd">    alpha : float, optional</span>
+<span class="sd">        Significance level of the confidence interval, which has coverage</span>
+<span class="sd">        ``1 - alpha``. The default 0.05 gives a 95% interval. This is not</span>
+<span class="sd">        Krippendorff's alpha, which is the attribute ``statistic`` of the</span>
+<span class="sd">        result.</span>
+<span class="sd">    rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional</span>
+<span class="sd">        Random number generator or seed for the bootstrap samples, passed to</span>
+<span class="sd">        :func:`statsmodels.tools.rng_qrng.check_random_state`. If None, a new</span>
+<span class="sd">        generator is seeded from the operating system, so the interval</span>
+<span class="sd">        differs between calls.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    KrippendorffAlphaBootstrapResult</span>
+<span class="sd">        Krippendorff's alpha, the limits of the confidence interval and the</span>
+<span class="sd">        bootstrap values. Unpacks as ``statistic, ci_low, ci_upp``.</span>
+
+<span class="sd">    See Also</span>
+<span class="sd">    --------</span>
+<span class="sd">    krippendorff_alpha : Krippendorff's alpha without a confidence interval.</span>
+
+<span class="sd">    Notes</span>
+<span class="sd">    -----</span>
+<span class="sd">    Only the subjects with at least two ratings are resampled, because the</span>
+<span class="sd">    others do not enter alpha. The units of the bootstrap are the subjects,</span>
+<span class="sd">    so the interval reflects the variation from the sample of subjects for</span>
+<span class="sd">    the given raters. This is the interval that Zapf et al. (2016) studied</span>
+<span class="sd">    and recommend for Krippendorff's alpha. In their simulations for</span>
+<span class="sd">    nominal data its coverage was close to the nominal level.</span>
+
+<span class="sd">    Bootstrap samples in which alpha is undefined are left out of the</span>
+<span class="sd">    interval; their number is ``nboot - nboot_valid``. If there is no valid</span>
+<span class="sd">    sample, or alpha of the data is undefined, the limits are ``nan``.</span>
+
+<span class="sd">    With few subjects the percentile interval is too narrow, and the values</span>
+<span class="sd">    of alpha in the bootstrap samples are discrete. The interval is</span>
+<span class="sd">    approximate and depends on the random samples; increase ``nboot`` for</span>
+<span class="sd">    stable limits.</span>
+
+<span class="sd">    Hayes and Krippendorff (2007) describe a different bootstrap, which</span>
+<span class="sd">    draws from the coincidence matrix instead of the subjects and keeps the</span>
+<span class="sd">    expected disagreement fixed. This function does not implement it. In</span>
+<span class="sd">    the simulations of Zapf et al. (2016) its coverage was far below the</span>
+<span class="sd">    nominal level, which is why they resampled the subjects instead.</span>
+
+<span class="sd">    References</span>
+<span class="sd">    ----------</span>
+<span class="sd">    Zapf, Antonia, Stefanie Castell, Lars Morawietz, and André Karch. 2016.</span>
+<span class="sd">    "Measuring Inter-Rater Reliability for Nominal Data -- Which Coefficients</span>
+<span class="sd">    and Confidence Intervals Are Appropriate?" BMC Medical Research</span>
+<span class="sd">    Methodology 16: 93. https://doi.org/10.1186/s12874-016-0200-9</span>
+
+<span class="sd">    Hayes, Andrew F., and Klaus Krippendorff. 2007. "Answering the Call for a</span>
+<span class="sd">    Standard Reliability Measure for Coding Data." Communication Methods and</span>
+<span class="sd">    Measures 1 (1): 77-89. https://doi.org/10.1080/19312450709336664</span>
+
+<span class="sd">    Examples</span>
+<span class="sd">    --------</span>
+<span class="sd">    The example of Krippendorff (2011), see :func:`krippendorff_alpha`.</span>
+
+<span class="sd">    &gt;&gt;&gt; import numpy as np</span>
+<span class="sd">    &gt;&gt;&gt; from statsmodels.stats.inter_rater import krippendorff_alpha_bootstrap</span>
+<span class="sd">    &gt;&gt;&gt; nan = np.nan</span>
+<span class="sd">    &gt;&gt;&gt; data = [[1, 1, nan, 1], [2, 2, 3, 2], [3, 3, 3, 3], [3, 3, 3, 3],</span>
+<span class="sd">    ...         [2, 2, 2, 2], [1, 2, 3, 4], [4, 4, 4, 4], [1, 1, 2, 1],</span>
+<span class="sd">    ...         [2, 2, 2, 2], [nan, 5, 5, 5], [nan, nan, 1, 1],</span>
+<span class="sd">    ...         [nan, 3, nan, nan]]</span>
+<span class="sd">    &gt;&gt;&gt; res = krippendorff_alpha_bootstrap(data, nboot=2000, rng=0)</span>
+<span class="sd">    &gt;&gt;&gt; round(res.statistic, 3)</span>
+<span class="sd">    0.743</span>
+<span class="sd">    &gt;&gt;&gt; res.ci_low &lt; res.statistic &lt; res.ci_upp</span>
+<span class="sd">    True</span>
+<span class="sd">    """</span>
+    <span class="n">level</span> <span class="o">=</span> <span class="n">string_like</span><span class="p">(</span>
+        <span class="n">level</span><span class="p">,</span> <span class="s2">"level"</span><span class="p">,</span> <span class="n">options</span><span class="o">=</span><span class="p">(</span><span class="s2">"nominal"</span><span class="p">,</span> <span class="s2">"ordinal"</span><span class="p">,</span> <span class="s2">"interval"</span><span class="p">,</span> <span class="s2">"ratio"</span><span class="p">)</span>
+    <span class="p">)</span>
+    <span class="n">nboot</span> <span class="o">=</span> <span class="n">int_like</span><span class="p">(</span><span class="n">nboot</span><span class="p">,</span> <span class="s2">"nboot"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">nboot</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"nboot must be a positive integer, got </span><span class="si">{</span><span class="n">nboot</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="n">alpha</span> <span class="o">=</span> <span class="n">float_like</span><span class="p">(</span><span class="n">alpha</span><span class="p">,</span> <span class="s2">"alpha"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="mi">0</span> <span class="o">&lt;</span> <span class="n">alpha</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"alpha must be between 0 and 1, got </span><span class="si">{</span><span class="n">alpha</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="n">rng</span> <span class="o">=</span> <span class="n">check_random_state</span><span class="p">(</span><span class="n">rng</span><span class="p">)</span>
+
+    <span class="n">prepared</span> <span class="o">=</span> <span class="n">_krippendorff_prepare</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">level</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">prepared</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">nan_boot</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">nboot</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">KrippendorffAlphaBootstrapResult</span><span class="p">(</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span> <span class="n">nan_boot</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">alpha</span>
+        <span class="p">)</span>
+    <span class="n">statistic</span> <span class="o">=</span> <span class="n">_krippendorff_from_counts</span><span class="p">(</span><span class="o">*</span><span class="n">prepared</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="n">level</span><span class="p">)</span>
+
+    <span class="n">n_subjects</span> <span class="o">=</span> <span class="n">prepared</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+    <span class="c1"># check_random_state returns a RandomState unchanged, which has randint</span>
+    <span class="c1"># instead of integers</span>
+    <span class="n">draw</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">integers</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">rng</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">Generator</span><span class="p">)</span> <span class="k">else</span> <span class="n">rng</span><span class="o">.</span><span class="n">randint</span>
+    <span class="n">bootstrap</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">(</span><span class="n">nboot</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">nboot</span><span class="p">):</span>
+        <span class="n">sample</span> <span class="o">=</span> <span class="n">draw</span><span class="p">(</span><span class="n">n_subjects</span><span class="p">,</span> <span class="n">size</span><span class="o">=</span><span class="n">n_subjects</span><span class="p">)</span>
+        <span class="c1"># the draws are int64, which bincount rejects where intp is 32 bit</span>
+        <span class="n">freq</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">bincount</span><span class="p">(</span><span class="n">sample</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">intp</span><span class="p">),</span> <span class="n">minlength</span><span class="o">=</span><span class="n">n_subjects</span><span class="p">)</span>
+        <span class="n">bootstrap</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="n">_krippendorff_from_counts</span><span class="p">(</span><span class="o">*</span><span class="n">prepared</span><span class="p">,</span> <span class="n">level</span><span class="o">=</span><span class="n">level</span><span class="p">,</span> <span class="n">freq</span><span class="o">=</span><span class="n">freq</span><span class="p">)</span>
+
+    <span class="n">valid</span> <span class="o">=</span> <span class="n">bootstrap</span><span class="p">[</span><span class="o">~</span><span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">bootstrap</span><span class="p">)]</span>
+    <span class="k">if</span> <span class="n">valid</span><span class="o">.</span><span class="n">size</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="n">ci_low</span> <span class="o">=</span> <span class="n">ci_upp</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
     <span class="k">else</span><span class="p">:</span>
-        <span class="n">diff</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">subtract</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">values</span><span class="p">)</span>
-        <span class="n">total</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">add</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">values</span><span class="p">)</span>
-        <span class="c1"># c + k is 0 only for c = k = 0, where the difference is 0</span>
-        <span class="n">ratio</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">divide</span><span class="p">(</span><span class="n">diff</span><span class="p">,</span> <span class="n">total</span><span class="p">,</span> <span class="n">out</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">zeros_like</span><span class="p">(</span><span class="n">diff</span><span class="p">),</span> <span class="n">where</span><span class="o">=</span><span class="n">total</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
-        <span class="n">delta2</span> <span class="o">=</span> <span class="n">ratio</span><span class="o">**</span><span class="mi">2</span>
-
-    <span class="n">d_observed</span> <span class="o">=</span> <span class="p">(</span><span class="n">coincidence</span> <span class="o">*</span> <span class="n">delta2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
-    <span class="n">d_expected</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">n_c</span><span class="p">,</span> <span class="n">n_c</span><span class="p">)</span> <span class="o">*</span> <span class="n">delta2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
-    <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="mf">1.0</span> <span class="o">-</span> <span class="p">(</span><span class="n">n</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">d_observed</span> <span class="o">/</span> <span class="n">d_expected</span><span class="p">)</span></div>
+        <span class="n">ci_low</span><span class="p">,</span> <span class="n">ci_upp</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">quantile</span><span class="p">(</span><span class="n">valid</span><span class="p">,</span> <span class="p">[</span><span class="n">alpha</span> <span class="o">/</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">alpha</span> <span class="o">/</span> <span class="mi">2</span><span class="p">])</span>
+    <span class="k">return</span> <span class="n">KrippendorffAlphaBootstrapResult</span><span class="p">(</span>
+        <span class="n">statistic</span><span class="p">,</span> <span class="nb">float</span><span class="p">(</span><span class="n">ci_low</span><span class="p">),</span> <span class="nb">float</span><span class="p">(</span><span class="n">ci_upp</span><span class="p">),</span> <span class="n">bootstrap</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">valid</span><span class="o">.</span><span class="n">size</span><span class="p">),</span> <span class="n">alpha</span>
+    <span class="p">)</span></div>
 
 
 
