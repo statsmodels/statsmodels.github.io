@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.regression.rolling &#8212; statsmodels 0.16.0 (+3519)</title>
+    <title>statsmodels.regression.rolling &#8212; statsmodels 0.16.0 (+3540)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+3519)" />
+  <meta name="docsearch:version" content="0.16.0 (+3540)" />
     <meta name="docbuild:last-update" content="Dec 02, 2026"/>
   
     
@@ -626,12 +626,57 @@
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">strip4</span><span class="p">(</span><span class="n">line</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Remove the first four characters of an indented line</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    line : str</span>
+<span class="sd">        A line of a docstring.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    str</span>
+<span class="sd">        ``line`` without its first four characters if it starts with a</span>
+<span class="sd">        space, otherwise ``line`` unchanged.</span>
+<span class="sd">    """</span>
     <span class="k">if</span> <span class="n">line</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">" "</span><span class="p">):</span>
         <span class="k">return</span> <span class="n">line</span><span class="p">[</span><span class="mi">4</span><span class="p">:]</span>
     <span class="k">return</span> <span class="n">line</span>
 
 
 <span class="k">class</span><span class="w"> </span><span class="nc">RollingStore</span><span class="p">(</span><span class="n">NamedTuple</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Container for the raw estimates of every window</span>
+
+<span class="sd">    Element ``i`` of each field holds the result of the window that ends</span>
+<span class="sd">    at observation ``i``, and is nan (0 for ``nobs``) for windows that are</span>
+<span class="sd">    not estimated.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    params : ndarray</span>
+<span class="sd">        Estimated parameters, (nobs, k).</span>
+<span class="sd">    ssr : ndarray</span>
+<span class="sd">        Weighted sum of squared residuals, (nobs,).</span>
+<span class="sd">    llf : ndarray</span>
+<span class="sd">        Log-likelihood, (nobs,).</span>
+<span class="sd">    nobs : ndarray</span>
+<span class="sd">        Number of observations used in each window, (nobs,).</span>
+<span class="sd">    s2 : ndarray</span>
+<span class="sd">        Residual variance estimate ``ssr / (nobs - k)``, (nobs,).</span>
+<span class="sd">    xpxi : ndarray</span>
+<span class="sd">        Inverse of the weighted cross-product of the regressors, (nobs, k, k).</span>
+<span class="sd">    xeex : ndarray</span>
+<span class="sd">        Middle term ``X'diag(e**2)X`` of the heteroskedasticity-robust</span>
+<span class="sd">        covariance, (nobs, k, k). Only filled when a robust covariance is</span>
+<span class="sd">        requested.</span>
+<span class="sd">    centered_tss : ndarray</span>
+<span class="sd">        Weighted centered total sum of squares, (nobs,).</span>
+<span class="sd">    uncentered_tss : ndarray</span>
+<span class="sd">        Weighted uncentered total sum of squares, (nobs,).</span>
+<span class="sd">    """</span>
+
     <span class="n">params</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span>
     <span class="n">ssr</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span>
     <span class="n">llf</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span>
@@ -645,33 +690,35 @@
 
 <span class="n">common_params</span> <span class="o">=</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="nb">map</span><span class="p">(</span><span class="n">strip4</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">_model_params_doc</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="p">)))</span>
 <span class="n">window_parameters</span> <span class="o">=</span> <span class="s2">"""</span><span class="se">\</span>
-<span class="s2">window : {int, None}, optional</span>
-<span class="s2">    Length of the rolling window. Must be strictly larger than the number</span>
-<span class="s2">    of variables in the model. If None, the entire sample is used.</span>
+<span class="s2">window : int, optional</span>
+<span class="s2">    Length of the rolling window. Must be at least the number of variables</span>
+<span class="s2">    in the model, and at most the number of observations unless</span>
+<span class="s2">    ``expanding`` is True. If None, the entire sample is used.</span>
 <span class="s2">"""</span>
 
 <span class="n">weight_parameters</span> <span class="o">=</span> <span class="s2">"""</span>
 <span class="s2">weights : array_like, optional</span>
 <span class="s2">    A 1d array of weights.  If you supply 1/W then the variables are</span>
 <span class="s2">    pre-multiplied by 1/sqrt(W).  If no weights are supplied the</span>
-<span class="s2">    default value is 1 and WLS results are the same as OLS.</span>
+<span class="s2">    default value is 1 and WLS results are the same as OLS. Observations</span>
+<span class="s2">    with a nan weight are treated as missing.</span>
 <span class="s2">"""</span>
 
 <span class="n">_missing_param_doc</span> <span class="o">=</span> <span class="s2">"""</span><span class="se">\</span>
-<span class="s2">min_nobs : {int, None}, optional</span>
+<span class="s2">min_nobs : int, optional</span>
 <span class="s2">    Minimum number of observations required to estimate a model when</span>
-<span class="s2">    data are missing.  If None, the minimum depends on the number of</span>
-<span class="s2">    regressors in the model. Must be smaller than window.</span>
-<span class="s2">missing : str, default "drop"</span>
-<span class="s2">    Available options are "drop", "skip" and "raise". If "drop", any</span>
-<span class="s2">    observations with nans are dropped and the estimates are computed using</span>
-<span class="s2">    only the non-missing values in each window. If 'skip' blocks containing</span>
-<span class="s2">    missing values are skipped and the corresponding results contain NaN.</span>
-<span class="s2">    If 'raise', an error is raised. Default is 'drop'.</span>
-<span class="s2">expanding : bool, default False</span>
+<span class="s2">    data are missing.  If None, the minimum is the number of regressors in</span>
+<span class="s2">    the model. Must be at least the number of regressors and at most</span>
+<span class="s2">    window.</span>
+<span class="s2">missing : {"drop", "skip", "raise"}, optional</span>
+<span class="s2">    If "drop", any observations with nans are dropped and the estimates are</span>
+<span class="s2">    computed using only the non-missing values in each window. If "skip",</span>
+<span class="s2">    windows containing missing values are skipped and the corresponding</span>
+<span class="s2">    results contain NaN. If "raise", an error is raised. Default is "drop".</span>
+<span class="s2">expanding : bool, optional</span>
 <span class="s2">    If True, then the initial observations after min_nobs are filled using</span>
 <span class="s2">    an expanding scheme until ``window`` observations are available, after</span>
-<span class="s2">    which rolling is used.</span>
+<span class="s2">    which rolling is used. Default is False.</span>
 <span class="s2">"""</span>
 
 
@@ -760,7 +807,6 @@
         <span class="n">window</span> <span class="o">=</span> <span class="n">int_like</span><span class="p">(</span><span class="n">window</span><span class="p">,</span> <span class="s2">"window"</span><span class="p">,</span> <span class="n">optional</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
         <span class="n">weights</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="n">weights</span><span class="p">,</span> <span class="s2">"weights"</span><span class="p">,</span> <span class="n">optional</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">shape</span><span class="o">=</span><span class="p">(</span><span class="n">nobs</span><span class="p">,))</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_window</span> <span class="o">=</span> <span class="n">window</span> <span class="k">if</span> <span class="n">window</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="bp">self</span><span class="o">.</span><span class="n">_y</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_weighted</span> <span class="o">=</span> <span class="n">weights</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">nobs</span><span class="p">)</span> <span class="k">if</span> <span class="n">weights</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">weights</span>
         <span class="n">w12</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_weights</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_wy</span> <span class="o">=</span> <span class="n">w12</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">_y</span>
@@ -1161,9 +1207,11 @@
 <span class="sd">            improve accuracy, although in practice this setting is not required</span>
 <span class="sd">            to be set. The inner products are always recomputed at least once</span>
 <span class="sd">            every ``window`` observations.</span>
-<span class="sd">        use_t : bool, optional</span>
+<span class="sd">        use_t : bool or None, optional</span>
 <span class="sd">            Flag indicating to use the Student's t distribution when computing</span>
-<span class="sd">            p-values.</span>
+<span class="sd">            p-values and confidence intervals. If None, the t distribution is</span>
+<span class="sd">            used when cov_type is "nonrobust" and the normal otherwise.</span>
+<span class="sd">            Default is False.</span>
 <span class="sd">        params_only : bool, optional</span>
 <span class="sd">            Flag indicating that only parameters should be computed. Avoids</span>
 <span class="sd">            calculating all other statistics or performing inference.</span>
@@ -1609,8 +1657,32 @@
 
 <div class="viewcode-block" id="RollingRegressionResults.conf_int">
 <a class="viewcode-back" href="../../../generated/statsmodels.regression.rolling.RollingRegressionResults.conf_int.html#statsmodels.regression.rolling.RollingRegressionResults.conf_int">[docs]</a>
-    <span class="nd">@Appender</span><span class="p">(</span><span class="n">LikelihoodModelResults</span><span class="o">.</span><span class="n">conf_int</span><span class="o">.</span><span class="vm">__doc__</span><span class="p">)</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">conf_int</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.05</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Construct confidence intervals for the rolling parameters</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        alpha : float, optional</span>
+<span class="sd">            The significance level for the confidence interval. The default</span>
+<span class="sd">            `alpha` = .05 returns a 95% confidence interval.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        ndarray or DataFrame</span>
+<span class="sd">            If the model was created using ndarrays, an array with shape</span>
+<span class="sd">            (nobs, 2, nvar) where ``ci[i, 0]`` holds the lower and ``ci[i, 1]``</span>
+<span class="sd">            the upper limits of the window that ends at observation ``i``. If</span>
+<span class="sd">            the model was created using pandas inputs, a DataFrame with one</span>
+<span class="sd">            row per observation and a column MultiIndex with keys</span>
+<span class="sd">            (variable, "lower") and (variable, "upper").</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        The confidence interval is based on the standard normal distribution</span>
+<span class="sd">        if self.use_t is False. If self.use_t is True, then uses a Student's t</span>
+<span class="sd">        with the df_resid of each window as degrees of freedom.</span>
+<span class="sd">        """</span>
         <span class="n">ci</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_conf_int</span><span class="p">(</span><span class="n">alpha</span><span class="p">)</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_use_pandas</span><span class="p">:</span>
             <span class="k">return</span> <span class="n">ci</span>
