@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.regression.linear_model &#8212; statsmodels 0.16.0 (+3545)</title>
+    <title>statsmodels.regression.linear_model &#8212; statsmodels 0.16.0 (+3552)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,8 +71,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+3545)" />
-    <meta name="docbuild:last-update" content="Dec 02, 2026"/>
+  <meta name="docsearch:version" content="0.16.0 (+3552)" />
+    <meta name="docbuild:last-update" content="Dec 03, 2026"/>
   
     
     <script src="../../../_static/searchtools.js"></script>
@@ -821,6 +821,10 @@
                 <span class="sa">f</span><span class="s2">"Sigma must be a scalar, 1d of length </span><span class="si">{</span><span class="n">nobs</span><span class="si">}</span><span class="s2"> or a 2d "</span>
                 <span class="sa">f</span><span class="s2">"array of shape </span><span class="si">{</span><span class="n">nobs</span><span class="si">}</span><span class="s2"> x </span><span class="si">{</span><span class="n">nobs</span><span class="si">}</span><span class="s2">"</span>
             <span class="p">)</span>
+        <span class="c1"># The Cholesky factorization would raise a ValueError first, before</span>
+        <span class="c1"># the check of the data in RegressionModel</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">sigma</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+            <span class="k">raise</span> <span class="n">MissingDataError</span><span class="p">(</span><span class="s2">"sigma contains inf or nans"</span><span class="p">)</span>
         <span class="n">cholsigmainv</span><span class="p">,</span> <span class="n">info</span> <span class="o">=</span> <span class="n">dtrtri</span><span class="p">(</span>
             <span class="n">cholesky</span><span class="p">(</span><span class="n">sigma</span><span class="p">,</span> <span class="n">lower</span><span class="o">=</span><span class="kc">True</span><span class="p">),</span> <span class="n">lower</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">overwrite_c</span><span class="o">=</span><span class="kc">True</span>
         <span class="p">)</span>
@@ -1412,6 +1416,16 @@
 <span class="s2">       missing values are handled. Before, ``-inf`` in exog, and inf or nan in</span>
 <span class="s2">       the other arrays, were not detected until the model was fit.</span>
 
+<span class="s2">    .. versionchanged:: 0.16.0</span>
+
+<span class="s2">       If observations are dropped because of missing values, the data are</span>
+<span class="s2">       whitened with the Cholesky factor of the rows and columns of a 2-d</span>
+<span class="s2">       `sigma` that remain. Before, the rows and columns of the Cholesky</span>
+<span class="s2">       factor of the full `sigma` were used, which is wrong unless `sigma`</span>
+<span class="s2">       is diagonal. With the formula interface, a scalar or 1-d `sigma`</span>
+<span class="s2">       refers to all rows of the data, including those with missing values;</span>
+<span class="s2">       before, it raised a ``ValueError`` if a row was dropped.</span>
+
 <span class="s2">    Examples</span>
 <span class="s2">    --------</span>
 <span class="s2">    &gt;&gt;&gt; import statsmodels.api as sm</span>
@@ -1444,7 +1458,12 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">_check_kwargs</span><span class="p">(</span><span class="n">kwargs</span><span class="p">)</span>
         <span class="c1"># TODO: add options igls, for iterative fgls if sigma is None</span>
         <span class="c1"># TODO: default if sigma is none should be two-step GLS</span>
-        <span class="n">sigma</span><span class="p">,</span> <span class="n">cholsigmainv</span> <span class="o">=</span> <span class="n">_get_sigma</span><span class="p">(</span><span class="n">sigma</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">endog</span><span class="p">))</span>
+        <span class="c1"># The formula interface removes the rows with missing values from</span>
+        <span class="c1"># endog and exog before the model is created, and missing_idx marks</span>
+        <span class="c1"># them in the data that sigma refers to</span>
+        <span class="n">missing_idx</span> <span class="o">=</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"missing_idx"</span><span class="p">)</span>
+        <span class="n">nobs</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">endog</span><span class="p">)</span> <span class="k">if</span> <span class="n">missing_idx</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="nb">len</span><span class="p">(</span><span class="n">missing_idx</span><span class="p">)</span>
+        <span class="n">sigma</span><span class="p">,</span> <span class="n">cholsigmainv</span> <span class="o">=</span> <span class="n">_get_sigma</span><span class="p">(</span><span class="n">sigma</span><span class="p">,</span> <span class="n">nobs</span><span class="p">)</span>
 
         <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span>
             <span class="n">endog</span><span class="p">,</span>
@@ -1458,6 +1477,19 @@
 
         <span class="c1"># store attribute names for data arrays</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_data_attr</span><span class="o">.</span><span class="n">extend</span><span class="p">([</span><span class="s2">"sigma"</span><span class="p">,</span> <span class="s2">"cholsigmainv"</span><span class="p">])</span>
+        <span class="k">if</span> <span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">sigma</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+            <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">sigma</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">2</span>
+            <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">sigma</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">!=</span> <span class="n">nobs</span>
+        <span class="p">):</span>
+            <span class="c1"># Rows and columns with missing values were removed from sigma</span>
+            <span class="c1"># and cholsigmainv. The inverse Cholesky factor of the remaining</span>
+            <span class="c1"># block of sigma is not the remaining block of the inverse</span>
+            <span class="c1"># Cholesky factor of sigma, unless sigma is diagonal.</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">sigma</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">cholsigmainv</span> <span class="o">=</span> <span class="n">_get_sigma</span><span class="p">(</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">sigma</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">sigma</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+            <span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">initialize</span><span class="p">()</span>
 
 <div class="viewcode-block" id="GLS.whiten">
 <a class="viewcode-back" href="../../../generated/statsmodels.regression.linear_model.GLS.whiten.html#statsmodels.sandbox.regression.gmm.GLS.whiten">[docs]</a>
@@ -1911,6 +1943,14 @@
 <span class="s2">       missing values are handled. Before, ``-inf`` in exog, and inf or nan in</span>
 <span class="s2">       the other arrays, were not detected until the model was fit.</span>
 
+<span class="s2">    .. versionchanged:: 0.16.0</span>
+
+<span class="s2">       ``weights`` passed as a keyword argument are ignored, as the warning</span>
+<span class="s2">       says. Before, they were stored as the ``weights`` of the model and</span>
+<span class="s2">       used by the results in ``centered_tss``, ``ess``, ``rsquared``,</span>
+<span class="s2">       ``rsquared_adj`` and the F statistic, and observations with a</span>
+<span class="s2">       missing weight were dropped with ``missing="drop"``.</span>
+
 <span class="s2">    Examples</span>
 <span class="s2">    --------</span>
 <span class="s2">    &gt;&gt;&gt; import statsmodels.api as sm</span>
@@ -1958,6 +1998,9 @@
                 <span class="s2">"An exception will be raised in the next version."</span>
             <span class="p">)</span>
             <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span><span class="n">msg</span><span class="p">,</span> <span class="n">ValueWarning</span><span class="p">,</span> <span class="n">stacklevel</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+            <span class="c1"># Passed on to WLS, the weights would be stored in the model and</span>
+            <span class="c1"># used by the results, for example in centered_tss and rsquared</span>
+            <span class="n">kwargs</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">"weights"</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">offset</span><span class="p">:</span> <span class="n">Float64Array</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>  <span class="c1"># set by _handle_data if passed</span>
         <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">endog</span><span class="p">,</span> <span class="n">exog</span><span class="p">,</span> <span class="n">missing</span><span class="o">=</span><span class="n">missing</span><span class="p">,</span> <span class="n">hasconst</span><span class="o">=</span><span class="n">hasconst</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
         <span class="k">if</span> <span class="s2">"weights"</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_init_keys</span><span class="p">:</span>
@@ -2368,6 +2411,11 @@
 <span class="s2">       missing values are handled. Before, ``-inf`` in exog, and inf or nan in</span>
 <span class="s2">       the other arrays, were not detected until the model was fit.</span>
 
+<span class="s2">    .. versionchanged:: 0.16.0</span>
+
+<span class="s2">       `hasconst` is used. Before, it was ignored and the constant was</span>
+<span class="s2">       always detected from the data.</span>
+
 <span class="s2">    Examples</span>
 <span class="s2">    --------</span>
 <span class="s2">    &gt;&gt;&gt; import statsmodels.api as sm</span>
@@ -2433,13 +2481,15 @@
             <span class="c1"># super(AR, self).__init__(endog, add_constant(endog))</span>
             <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span>
                 <span class="n">endog</span><span class="p">,</span>
-                <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">((</span><span class="n">endog</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="mi">1</span><span class="p">)),</span>
+                <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">((</span><span class="nb">len</span><span class="p">(</span><span class="n">endog</span><span class="p">),</span> <span class="mi">1</span><span class="p">)),</span>
                 <span class="n">missing</span><span class="o">=</span><span class="n">missing</span><span class="p">,</span>
-                <span class="n">hasconst</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+                <span class="n">hasconst</span><span class="o">=</span><span class="n">hasconst</span><span class="p">,</span>
                 <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
             <span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
-            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">endog</span><span class="p">,</span> <span class="n">exog</span><span class="p">,</span> <span class="n">missing</span><span class="o">=</span><span class="n">missing</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+            <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span>
+                <span class="n">endog</span><span class="p">,</span> <span class="n">exog</span><span class="p">,</span> <span class="n">missing</span><span class="o">=</span><span class="n">missing</span><span class="p">,</span> <span class="n">hasconst</span><span class="o">=</span><span class="n">hasconst</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span>
+            <span class="p">)</span>
 
 <div class="viewcode-block" id="GLSAR.iterative_fit">
 <a class="viewcode-back" href="../../../generated/statsmodels.regression.linear_model.GLSAR.iterative_fit.html#statsmodels.sandbox.regression.gmm.GLSAR.iterative_fit">[docs]</a>
