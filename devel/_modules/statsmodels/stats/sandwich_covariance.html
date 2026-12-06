@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.stats.sandwich_covariance &#8212; statsmodels 0.16.0 (+3668)</title>
+    <title>statsmodels.stats.sandwich_covariance &#8212; statsmodels 0.16.0 (+3672)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+3668)" />
+  <meta name="docsearch:version" content="0.16.0 (+3672)" />
     <meta name="docbuild:last-update" content="Dec 06, 2026"/>
   
     
@@ -665,10 +665,14 @@
 <span class="sd">Statistics 90, no. 3 (2008): 414-427.</span>
 
 <span class="sd">"""</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
+
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">linalg</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.stats.moment_helpers</span><span class="w"> </span><span class="kn">import</span> <span class="n">se_cov</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.grouputils</span><span class="w"> </span><span class="kn">import</span> <span class="n">combine_indices</span><span class="p">,</span> <span class="n">group_sums</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.sm_exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">ValueWarning</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">int_like</span><span class="p">,</span> <span class="n">string_like</span>
 
 <span class="n">__all__</span> <span class="o">=</span> <span class="p">[</span>
@@ -757,6 +761,78 @@
     <span class="k">return</span> <span class="n">H</span>
 
 
+<span class="n">_LEV_ONE_TOL</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_hc_leverage</span><span class="p">(</span><span class="n">results</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Leverage for HC2 and HC3, with leverage-one observations set to zero</span>
+
+<span class="sd">    Observations with leverage one have a residual of exactly zero, so</span>
+<span class="sd">    ``e / (1 - h)`` is ``0 / 0``. Their leverage is set to zero so that they</span>
+<span class="sd">    drop out of the sandwich, and a ``ValueWarning`` is issued, see #10659.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    results : RegressionResults</span>
+<span class="sd">        Regression results instance; uses ``results.model.wexog``.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    h : ndarray</span>
+<span class="sd">        The diagonal of the hat matrix, with zero for leverage-one</span>
+<span class="sd">        observations.</span>
+<span class="sd">    lev_one : ndarray</span>
+<span class="sd">        Boolean array that is True for leverage-one observations.</span>
+<span class="sd">    """</span>
+    <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.base.covtype</span><span class="w"> </span><span class="kn">import</span> <span class="n">_stacklevel_outside_statsmodels</span>
+
+    <span class="n">wexog</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">results</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">wexog</span><span class="p">)</span>
+    <span class="c1"># pivoted QR is accurate also for ill-conditioned designs, where</span>
+    <span class="c1"># x_i (X'X)^{-1} x_i' can be off from one by much more than eps</span>
+    <span class="n">q</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">linalg</span><span class="o">.</span><span class="n">qr</span><span class="p">(</span><span class="n">wexog</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s2">"economic"</span><span class="p">,</span> <span class="n">pivoting</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">h</span> <span class="o">=</span> <span class="p">(</span><span class="n">q</span><span class="p">[:,</span> <span class="p">:</span> <span class="n">results</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">rank</span><span class="p">]</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+    <span class="n">lev_one</span> <span class="o">=</span> <span class="n">h</span> <span class="o">&gt;</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">_LEV_ONE_TOL</span>
+    <span class="k">if</span> <span class="n">lev_one</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+        <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"Observations </span><span class="si">{</span><span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">(</span><span class="n">lev_one</span><span class="p">)</span><span class="o">.</span><span class="n">tolist</span><span class="p">()</span><span class="si">}</span><span class="s2"> have leverage "</span>
+            <span class="s2">"one. The HC2/HC3 variance of parameters that depend on them is "</span>
+            <span class="s2">"not identified and is set to nan."</span><span class="p">,</span>
+            <span class="n">ValueWarning</span><span class="p">,</span>
+            <span class="n">stacklevel</span><span class="o">=</span><span class="n">_stacklevel_outside_statsmodels</span><span class="p">(),</span>
+        <span class="p">)</span>
+        <span class="n">h</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">lev_one</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="n">h</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">h</span><span class="p">,</span> <span class="n">lev_one</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_nan_lev_one_params</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="n">cov</span><span class="p">,</span> <span class="n">lev_one</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Set the covariance of parameters that use leverage-one observations to nan</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    results : RegressionResults</span>
+<span class="sd">        Regression results instance; uses ``results.model.pinv_wexog``.</span>
+<span class="sd">    cov : ndarray</span>
+<span class="sd">        Covariance matrix of the parameters. It is changed in place.</span>
+<span class="sd">    lev_one : ndarray</span>
+<span class="sd">        Boolean array that is True for leverage-one observations.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    ndarray</span>
+<span class="sd">        ``cov`` with nan in the rows and columns of the parameters whose</span>
+<span class="sd">        estimate depends on a leverage-one observation. All other parameters</span>
+<span class="sd">        do not depend on these observations.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">lev_one</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+        <span class="n">pinv</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">results</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">pinv_wexog</span><span class="p">)</span>
+        <span class="n">affected</span> <span class="o">=</span> <span class="n">pinv</span><span class="p">[:,</span> <span class="n">lev_one</span><span class="p">]</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="o">&gt;</span> <span class="n">_LEV_ONE_TOL</span> <span class="o">*</span> <span class="n">pinv</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+        <span class="n">cov</span><span class="p">[</span><span class="n">affected</span><span class="p">,</span> <span class="p">:]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+        <span class="n">cov</span><span class="p">[:,</span> <span class="n">affected</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+    <span class="k">return</span> <span class="n">cov</span>
+
+
 <div class="viewcode-block" id="cov_hc0">
 <a class="viewcode-back" href="../../../generated/statsmodels.stats.sandwich_covariance.cov_hc0.html#statsmodels.stats.sandwich_covariance.cov_hc0">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">cov_hc0</span><span class="p">(</span><span class="n">results</span><span class="p">):</span>
@@ -820,6 +896,12 @@
 <span class="sd">    Defined as (X.T X)^(-1)X.T diag(e_i^(2)/(1-h_ii)) X(X.T X)^(-1) where</span>
 <span class="sd">    h_ii = x_i(X.T X)^(-1)x_i.T. See statsmodels.RegressionResults.</span>
 
+<span class="sd">    .. versionchanged:: 0.16.0</span>
+
+<span class="sd">       Observations with leverage one are dropped from the sandwich with a</span>
+<span class="sd">       ``ValueWarning``, and the variance of the parameters that depend on</span>
+<span class="sd">       them is ``nan``. Before, it depended on floating point rounding.</span>
+
 <span class="sd">    Parameters</span>
 <span class="sd">    ----------</span>
 <span class="sd">    results : result instance</span>
@@ -832,16 +914,9 @@
 <span class="sd">        parameter estimates.</span>
 <span class="sd">    """</span>
 
-    <span class="c1"># probably could be optimized</span>
-    <span class="n">h</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span>
-        <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span>
-            <span class="n">results</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span>
-            <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">results</span><span class="o">.</span><span class="n">normalized_cov_params</span><span class="p">,</span> <span class="n">results</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">exog</span><span class="o">.</span><span class="n">T</span><span class="p">),</span>
-        <span class="p">)</span>
-    <span class="p">)</span>
-
-    <span class="n">het_scale</span> <span class="o">=</span> <span class="n">results</span><span class="o">.</span><span class="n">resid</span><span class="o">**</span><span class="mi">2</span><span class="o">/</span><span class="p">(</span><span class="mi">1</span><span class="o">-</span><span class="n">h</span><span class="p">)</span>
-    <span class="n">cov_hc2_</span> <span class="o">=</span> <span class="n">_HCCM</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="n">het_scale</span><span class="p">)</span>
+    <span class="n">h</span><span class="p">,</span> <span class="n">lev_one</span> <span class="o">=</span> <span class="n">_hc_leverage</span><span class="p">(</span><span class="n">results</span><span class="p">)</span>
+    <span class="n">het_scale</span> <span class="o">=</span> <span class="n">results</span><span class="o">.</span><span class="n">resid</span><span class="o">**</span><span class="mi">2</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">h</span><span class="p">)</span>
+    <span class="n">cov_hc2_</span> <span class="o">=</span> <span class="n">_nan_lev_one_params</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="n">_HCCM</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="n">het_scale</span><span class="p">),</span> <span class="n">lev_one</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">cov_hc2_</span></div>
 
 
@@ -855,6 +930,12 @@
 <span class="sd">    Defined as (X.T X)^(-1)X.T diag(e_i^(2)/(1-h_ii)^(2)) X(X.T X)^(-1)</span>
 <span class="sd">    where h_ii = x_i(X.T X)^(-1)x_i.T. See statsmodels.RegressionResults.</span>
 
+<span class="sd">    .. versionchanged:: 0.16.0</span>
+
+<span class="sd">       Observations with leverage one are dropped from the sandwich with a</span>
+<span class="sd">       ``ValueWarning``, and the variance of the parameters that depend on</span>
+<span class="sd">       them is ``nan``. Before, it depended on floating point rounding.</span>
+
 <span class="sd">    Parameters</span>
 <span class="sd">    ----------</span>
 <span class="sd">    results : result instance</span>
@@ -867,16 +948,9 @@
 <span class="sd">        parameter estimates.</span>
 <span class="sd">    """</span>
 
-    <span class="c1"># above probably could be optimized to only calc the diag</span>
-
-    <span class="n">h</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span>
-        <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span>
-            <span class="n">results</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span>
-            <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">results</span><span class="o">.</span><span class="n">normalized_cov_params</span><span class="p">,</span> <span class="n">results</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">exog</span><span class="o">.</span><span class="n">T</span><span class="p">),</span>
-        <span class="p">)</span>
-    <span class="p">)</span>
+    <span class="n">h</span><span class="p">,</span> <span class="n">lev_one</span> <span class="o">=</span> <span class="n">_hc_leverage</span><span class="p">(</span><span class="n">results</span><span class="p">)</span>
     <span class="n">het_scale</span> <span class="o">=</span> <span class="p">(</span><span class="n">results</span><span class="o">.</span><span class="n">resid</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">h</span><span class="p">))</span> <span class="o">**</span> <span class="mi">2</span>
-    <span class="n">cov_hc3_</span> <span class="o">=</span> <span class="n">_HCCM</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="n">het_scale</span><span class="p">)</span>
+    <span class="n">cov_hc3_</span> <span class="o">=</span> <span class="n">_nan_lev_one_params</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="n">_HCCM</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="n">het_scale</span><span class="p">),</span> <span class="n">lev_one</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">cov_hc3_</span></div>
 
 
