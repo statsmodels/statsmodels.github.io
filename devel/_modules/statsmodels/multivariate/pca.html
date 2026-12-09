@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.multivariate.pca &#8212; statsmodels 0.16.0 (+3863)</title>
+    <title>statsmodels.multivariate.pca &#8212; statsmodels 0.16.0 (+3879)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+3863)" />
+  <meta name="docsearch:version" content="0.16.0 (+3879)" />
     <meta name="docbuild:last-update" content="Dec 09, 2026"/>
   
     
@@ -640,7 +640,16 @@
 <span class="sd">        * 'eig' uses an eigenvalue decomposition of a quadratic form</span>
 <span class="sd">        * 'nipals' uses the NIPALS algorithm and can be faster than SVD when</span>
 <span class="sd">          ncomp is small and nvars is large. tol and max_iter control its</span>
-<span class="sd">          convergence.</span>
+<span class="sd">          convergence.  When ncomp is larger than the rank of the</span>
+<span class="sd">          transformed data, the components beyond the rank have eigenvalues</span>
+<span class="sd">          that are zero up to rounding and eigenvectors orthogonal to those</span>
+<span class="sd">          of the other components, as with 'svd'.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+<span class="sd">           With 'nipals', the components beyond the rank of the transformed</span>
+<span class="sd">           data were computed from rounding noise, so their eigenvectors</span>
+<span class="sd">           were not orthogonal to the others, and projection and rsquare</span>
+<span class="sd">           were wrong.</span>
 <span class="sd">    missing : {'drop-row', 'drop-col', 'drop-min', 'fill-em', None}, optional</span>
 <span class="sd">        Method for missing data.  Choices are:</span>
 
@@ -688,11 +697,21 @@
 <span class="sd">        (ncomp + 1) by 3 array containing the Bai and Ng (2002) Information</span>
 <span class="sd">        criteria.  Each column is a different criteria, and the row in the</span>
 <span class="sd">        ith position uses the first i factors.  When the residual sum of</span>
-<span class="sd">        squares is not positive for some number of factors, that row and all</span>
-<span class="sd">        later rows are omitted.  The criteria use the log of the residual sum</span>
-<span class="sd">        of squares in place of the log of its mean, which shifts every</span>
+<span class="sd">        squares for some number of factors is zero up to rounding, at most</span>
+<span class="sd">        1000 times the machine epsilon times the total sum of squares, that</span>
+<span class="sd">        row and all later rows are omitted.  This is always the case for the</span>
+<span class="sd">        row that uses all components when ncomp is the rank of the</span>
+<span class="sd">        transformed data.  The criteria use the log of the residual sum of</span>
+<span class="sd">        squares in place of the log of its mean, which shifts every</span>
 <span class="sd">        criterion by log(nobs * nvar) and does not change the number of</span>
 <span class="sd">        factors that minimizes it.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+<span class="sd">           A residual sum of squares that is zero up to rounding omits its</span>
+<span class="sd">           row.  Before, only a residual sum of squares that was not</span>
+<span class="sd">           positive did, so the row that uses all components often held the</span>
+<span class="sd">           log of rounding noise, which made it the smallest value of every</span>
+<span class="sd">           criterion.</span>
 <span class="sd">    eigenvals : ndarray or Series</span>
 <span class="sd">        ncomp array of the largest eigenvalues of the cross-product matrix of</span>
 <span class="sd">        transformed_data (its squared singular values), largest first.</span>
@@ -1089,7 +1108,15 @@
         <span class="n">tol</span><span class="p">,</span> <span class="n">max_iter</span><span class="p">,</span> <span class="n">ncomp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_tol</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_max_iter</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_ncomp</span>
         <span class="n">vals</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_ncomp</span><span class="p">)</span>
         <span class="n">vecs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="bp">self</span><span class="o">.</span><span class="n">_nvar</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_ncomp</span><span class="p">))</span>
+        <span class="c1"># Once the residual sum of squares is 0 up to rounding, the rank of</span>
+        <span class="c1"># the data is reached, and further components would be fitted to the</span>
+        <span class="c1"># rounding noise</span>
+        <span class="n">ssr_zero</span> <span class="o">=</span> <span class="mi">1000</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span> <span class="o">*</span> <span class="p">(</span><span class="n">x</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+        <span class="n">n_found</span> <span class="o">=</span> <span class="n">ncomp</span>
         <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">ncomp</span><span class="p">):</span>
+            <span class="k">if</span> <span class="p">(</span><span class="n">x</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">&lt;=</span> <span class="n">ssr_zero</span><span class="p">:</span>
+                <span class="n">n_found</span> <span class="o">=</span> <span class="n">i</span>
+                <span class="k">break</span>
             <span class="n">max_var_ind</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">argmax</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">var</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span>
             <span class="n">factor</span> <span class="o">=</span> <span class="n">x</span><span class="p">[:,</span> <span class="p">[</span><span class="n">max_var_ind</span><span class="p">]]</span>
             <span class="n">_iter</span> <span class="o">=</span> <span class="mi">0</span>
@@ -1105,6 +1132,19 @@
             <span class="n">vecs</span><span class="p">[:,</span> <span class="p">[</span><span class="n">i</span><span class="p">]]</span> <span class="o">=</span> <span class="n">vec</span>
             <span class="k">if</span> <span class="n">ncomp</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
                 <span class="n">x</span> <span class="o">-=</span> <span class="n">factor</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">vec</span><span class="o">.</span><span class="n">T</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">n_found</span> <span class="o">&lt;</span> <span class="n">ncomp</span><span class="p">:</span>
+            <span class="c1"># Complete the eigenvectors to an orthonormal set with the left</span>
+            <span class="c1"># singular vectors of the first ncomp unit vectors projected on the</span>
+            <span class="c1"># complement of the eigenvectors found.  At least ncomp - n_found</span>
+            <span class="c1"># of the singular values are 1.</span>
+            <span class="n">found</span> <span class="o">=</span> <span class="n">vecs</span><span class="p">[:,</span> <span class="p">:</span><span class="n">n_found</span><span class="p">]</span>
+            <span class="n">basis</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_nvar</span><span class="p">,</span> <span class="n">ncomp</span><span class="p">)</span>
+            <span class="n">basis</span> <span class="o">-=</span> <span class="n">found</span> <span class="o">@</span> <span class="p">(</span><span class="n">found</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">basis</span><span class="p">)</span>
+            <span class="n">u</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">svd</span><span class="p">(</span><span class="n">basis</span><span class="p">,</span> <span class="n">full_matrices</span><span class="o">=</span><span class="kc">False</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+            <span class="n">vecs</span><span class="p">[:,</span> <span class="n">n_found</span><span class="p">:]</span> <span class="o">=</span> <span class="n">u</span><span class="p">[:,</span> <span class="p">:</span> <span class="n">ncomp</span> <span class="o">-</span> <span class="n">n_found</span><span class="p">]</span>
+            <span class="c1"># Their eigenvalues are 0 up to rounding</span>
+            <span class="n">null_factors</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">transformed_data</span> <span class="o">@</span> <span class="n">vecs</span><span class="p">[:,</span> <span class="n">n_found</span><span class="p">:]</span>
+            <span class="n">vals</span><span class="p">[</span><span class="n">n_found</span><span class="p">:]</span> <span class="o">=</span> <span class="p">(</span><span class="n">null_factors</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">eigenvals</span> <span class="o">=</span> <span class="n">vals</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">eigenvecs</span> <span class="o">=</span> <span class="n">vecs</span>
@@ -1229,7 +1269,9 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">rsquare</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">_ess</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">_tss</span>
         <span class="c1"># Information Criteria</span>
         <span class="n">ess</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_ess</span>
-        <span class="n">invalid</span> <span class="o">=</span> <span class="n">ess</span> <span class="o">&lt;=</span> <span class="mi">0</span>  <span class="c1"># Prevent log issues of 0</span>
+        <span class="c1"># A residual sum of squares within rounding error of 0, as with all</span>
+        <span class="c1"># components, is 0: its log would be the log of rounding noise</span>
+        <span class="n">invalid</span> <span class="o">=</span> <span class="n">ess</span> <span class="o">&lt;=</span> <span class="mi">1000</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">_tss</span>
         <span class="k">if</span> <span class="n">invalid</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
             <span class="n">last_obs</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">invalid</span><span class="p">)[</span><span class="mi">0</span><span class="p">])</span><span class="o">.</span><span class="n">min</span><span class="p">()</span>
             <span class="n">ess</span> <span class="o">=</span> <span class="n">ess</span><span class="p">[:</span><span class="n">last_obs</span><span class="p">]</span>
@@ -1501,7 +1543,9 @@
 <span class="sd">    ic : ndarray or DataFrame</span>
 <span class="sd">        Array (ncomp + 1, 3) containing the Bai and Ng (2002) Information</span>
 <span class="sd">        criteria.  Each column is a different criteria, and each row</span>
-<span class="sd">        represents the number of included factors.</span>
+<span class="sd">        represents the number of included factors.  The first row whose</span>
+<span class="sd">        residual sum of squares is zero up to rounding and all later rows</span>
+<span class="sd">        are omitted, see PCA.</span>
 <span class="sd">    eigenvals : ndarray or Series</span>
 <span class="sd">        Array of eigenvalues (ncomp,).</span>
 <span class="sd">    eigenvecs : ndarray or DataFrame</span>
