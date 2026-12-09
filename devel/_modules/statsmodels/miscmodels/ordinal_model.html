@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.miscmodels.ordinal_model &#8212; statsmodels 0.16.0 (+4112)</title>
+    <title>statsmodels.miscmodels.ordinal_model &#8212; statsmodels 0.16.0 (+4116)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+4112)" />
+  <meta name="docsearch:version" content="0.16.0 (+4116)" />
     <meta name="docbuild:last-update" content="Dec 09, 2026"/>
   
     
@@ -573,7 +573,7 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">pandas.api.types</span><span class="w"> </span><span class="kn">import</span> <span class="n">CategoricalDtype</span><span class="p">,</span> <span class="n">is_numeric_dtype</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">stats</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">optimize</span><span class="p">,</span> <span class="n">stats</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.base.model</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">GenericLikelihoodModel</span><span class="p">,</span>
@@ -1363,9 +1363,28 @@
     <span class="k">def</span><span class="w"> </span><span class="nf">llnull</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Value of the loglikelihood of model without explanatory variables</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           With an offset, the null model keeps the offset and its thresholds</span>
+<span class="sd">           are estimated. Before, the loglikelihood was evaluated at the</span>
+<span class="sd">           thresholds of the observed frequencies, which maximize it only</span>
+<span class="sd">           without an offset.</span>
 <span class="sd">        """</span>
         <span class="n">params_null</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">start_params</span>
-        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">loglike</span><span class="p">(</span><span class="n">params_null</span><span class="p">)</span></div>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">offset</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">loglike</span><span class="p">(</span><span class="n">params_null</span><span class="p">)</span>
+
+        <span class="c1"># With an offset, the thresholds of the observed frequencies are only</span>
+        <span class="c1"># start values, the null model has to be estimated</span>
+        <span class="n">k_vars</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">k_vars</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">nloglike</span><span class="p">(</span><span class="n">threshold_params</span><span class="p">):</span>
+            <span class="n">params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">((</span><span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">k_vars</span><span class="p">),</span> <span class="n">threshold_params</span><span class="p">))</span>
+            <span class="k">return</span> <span class="o">-</span><span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">loglike</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
+
+        <span class="n">res</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">minimize</span><span class="p">(</span><span class="n">nloglike</span><span class="p">,</span> <span class="n">params_null</span><span class="p">[</span><span class="n">k_vars</span><span class="p">:],</span> <span class="n">method</span><span class="o">=</span><span class="s2">"BFGS"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="o">-</span><span class="n">res</span><span class="o">.</span><span class="n">fun</span></div>
 
 
     <span class="c1"># next 3 are copied from discrete</span>
