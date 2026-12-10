@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tsa.regime_switching.markov_switching &#8212; statsmodels 0.16.0 (+4384)</title>
+    <title>statsmodels.tsa.regime_switching.markov_switching &#8212; statsmodels 0.16.0 (+4390)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+4384)" />
+  <meta name="docsearch:version" content="0.16.0 (+4390)" />
     <meta name="docbuild:last-update" content="Dec 10, 2026"/>
   
     
@@ -1385,6 +1385,22 @@
 <span class="sd">               regime axis, so the result had every period and the wrong</span>
 <span class="sd">               regimes (none if `start` was at least ``k_regimes``).</span>
 
+<span class="sd">               With a single observation (``nobs`` 1), predictions are</span>
+<span class="sd">               computed as with more observations. Before, the last regime</span>
+<span class="sd">               axis was taken for the time axis, so only the predictions for</span>
+<span class="sd">               the first regime of that axis were returned, without a time</span>
+<span class="sd">               axis: for ``MarkovRegression`` also with `conditional` False</span>
+<span class="sd">               (and so in ``fittedvalues`` and ``resid``), for</span>
+<span class="sd">               ``MarkovAutoregression`` with `conditional` at least</span>
+<span class="sd">               ``order``.</span>
+
+<span class="sd">               A ``MarkovAutoregression`` prediction conditional on the</span>
+<span class="sd">               current regime and fewer than ``order`` past regimes (True or</span>
+<span class="sd">               1 to ``order``) is the expected value given those regimes.</span>
+<span class="sd">               Before, it was multiplied by their probability, so it was</span>
+<span class="sd">               shrunk toward zero where that probability was below one.</span>
+<span class="sd">               Where the probability is zero, the prediction is NaN.</span>
+
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
 <span class="sd">        predict : ndarray</span>
@@ -1411,9 +1427,12 @@
         <span class="k">if</span> <span class="n">out_of_sample</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">NotImplementedError</span>
 
-        <span class="c1"># Perform in-sample prediction</span>
+        <span class="c1"># Perform in-sample prediction. Drop the regime axes of length one</span>
+        <span class="c1"># (predictions that do not depend on that regime), never the last</span>
+        <span class="c1"># (time) axis, which has length one if nobs is 1</span>
         <span class="n">predict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict_conditional</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
-        <span class="n">squeezed</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">squeeze</span><span class="p">(</span><span class="n">predict</span><span class="p">)</span>
+        <span class="n">regime_axes</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">i</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">n</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">predict</span><span class="o">.</span><span class="n">shape</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span> <span class="k">if</span> <span class="n">n</span> <span class="o">==</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="n">squeezed</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">squeeze</span><span class="p">(</span><span class="n">predict</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="n">regime_axes</span><span class="p">)</span>
 
         <span class="c1"># Check if we need to do weighted averaging</span>
         <span class="k">if</span> <span class="n">squeezed</span><span class="o">.</span><span class="n">ndim</span> <span class="o">-</span> <span class="mi">1</span> <span class="o">&gt;</span> <span class="n">conditional</span><span class="p">:</span>
@@ -1430,10 +1449,17 @@
                 <span class="n">results</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">filter</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">return_raw</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
                 <span class="n">probabilities</span> <span class="o">=</span> <span class="n">results</span><span class="o">.</span><span class="n">predicted_joint_probabilities</span>
 
-            <span class="c1"># Compute weighted average</span>
+            <span class="c1"># Compute weighted average over the regimes that are not conditioned</span>
+            <span class="c1"># on, with weights that sum to one given the conditioning regimes</span>
+            <span class="n">weights</span> <span class="o">=</span> <span class="n">probabilities</span>
             <span class="n">predict</span> <span class="o">=</span> <span class="n">predict</span> <span class="o">*</span> <span class="n">probabilities</span>
             <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">predict</span><span class="o">.</span><span class="n">ndim</span> <span class="o">-</span> <span class="mi">1</span> <span class="o">-</span> <span class="nb">int</span><span class="p">(</span><span class="n">conditional</span><span class="p">)):</span>
                 <span class="n">predict</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">predict</span><span class="p">,</span> <span class="n">axis</span><span class="o">=-</span><span class="mi">2</span><span class="p">)</span>
+                <span class="n">weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">weights</span><span class="p">,</span> <span class="n">axis</span><span class="o">=-</span><span class="mi">2</span><span class="p">)</span>
+            <span class="c1"># Undefined (NaN) where the conditioning regimes have probability 0</span>
+            <span class="n">predict</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">divide</span><span class="p">(</span>
+                <span class="n">predict</span><span class="p">,</span> <span class="n">weights</span><span class="p">,</span> <span class="n">out</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">full_like</span><span class="p">(</span><span class="n">predict</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">),</span> <span class="n">where</span><span class="o">=</span><span class="n">weights</span> <span class="o">!=</span> <span class="mi">0</span>
+            <span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
             <span class="n">predict</span> <span class="o">=</span> <span class="n">squeezed</span>
 
@@ -2968,6 +2994,22 @@
 <span class="sd">               along the time axis. Before, the selection was applied to the</span>
 <span class="sd">               regime axis, so the result had every period and the wrong</span>
 <span class="sd">               regimes (none if `start` was at least ``k_regimes``).</span>
+
+<span class="sd">               With a single observation (``nobs`` 1), predictions are</span>
+<span class="sd">               computed as with more observations. Before, the last regime</span>
+<span class="sd">               axis was taken for the time axis, so only the predictions for</span>
+<span class="sd">               the first regime of that axis were returned, without a time</span>
+<span class="sd">               axis: for ``MarkovRegression`` also with `conditional` False</span>
+<span class="sd">               (and so in ``fittedvalues`` and ``resid``), for</span>
+<span class="sd">               ``MarkovAutoregression`` with `conditional` at least</span>
+<span class="sd">               ``order``.</span>
+
+<span class="sd">               A ``MarkovAutoregression`` prediction conditional on the</span>
+<span class="sd">               current regime and fewer than ``order`` past regimes (True or</span>
+<span class="sd">               1 to ``order``) is the expected value given those regimes.</span>
+<span class="sd">               Before, it was multiplied by their probability, so it was</span>
+<span class="sd">               shrunk toward zero where that probability was below one.</span>
+<span class="sd">               Where the probability is zero, the prediction is NaN.</span>
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
