@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.stats.proportion &#8212; statsmodels 0.16.0 (+4873)</title>
+    <title>statsmodels.stats.proportion &#8212; statsmodels 0.16.0 (+4894)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+4873)" />
+  <meta name="docsearch:version" content="0.16.0 (+4894)" />
     <meta name="docbuild:last-update" content="Dec 11, 2026"/>
   
     
@@ -672,6 +672,97 @@
     <span class="k">return</span> <span class="n">best_pt</span><span class="p">,</span> <span class="n">best</span>
 
 
+<span class="c1"># The two-sided p-value of scipy.stats.binomtest adds the probabilities of the</span>
+<span class="c1"># outcomes that are at most this factor times the probability of the count.</span>
+<span class="n">_BINOMTEST_RELERR</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">+</span> <span class="mf">1e-7</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_binom_test_lower_outer</span><span class="p">(</span><span class="n">count</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">nobs</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">alpha</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">limit</span><span class="p">:</span> <span class="nb">float</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Smallest proportion below limit that the two-sided binomtest accepts</span>
+
+<span class="sd">    Used by proportion_confint to continue the search for a limit of the</span>
+<span class="sd">    "binom_test" interval outwards. The p-value of nobs - count at 1 - p is</span>
+<span class="sd">    the p-value of count at p, so that this also gives the upper limit.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    count : int</span>
+<span class="sd">        Number of successes, at least 1.</span>
+<span class="sd">    nobs : int</span>
+<span class="sd">        Number of trials.</span>
+<span class="sd">    alpha : float</span>
+<span class="sd">        Significance level.</span>
+<span class="sd">    limit : float</span>
+<span class="sd">        A lower limit found by root finding, a proportion where the p-value</span>
+<span class="sd">        crosses alpha.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    float or None</span>
+<span class="sd">        The smallest proportion with a p-value above alpha, if it is below</span>
+<span class="sd">        `limit`, otherwise None.</span>
+
+<span class="sd">    Notes</span>
+<span class="sd">    -----</span>
+<span class="sd">    The two-sided p-value adds the probabilities of the outcomes that are not</span>
+<span class="sd">    more likely than `count`. Below count / nobs, the outcome i &lt; count is one</span>
+<span class="sd">    of them from the proportion p_i on, where its probability is</span>
+<span class="sd">    _BINOMTEST_RELERR times that of count. Between p_(i-1) and p_i, the p-value</span>
+<span class="sd">    is P(K &lt;= i - 1) + P(K &gt;= count), which first decreases and then increases</span>
+<span class="sd">    (the probability of the outcomes from i to count - 1 is unimodal in the</span>
+<span class="sd">    proportion), and it jumps up by P(K = i) at p_i. The p-value is not</span>
+<span class="sd">    monotone, and the set of accepted proportions can have gaps. The first</span>
+<span class="sd">    accepted proportion is either a p_i, or the root of the p-value in the</span>
+<span class="sd">    interval before the first p_i whose p-value is above alpha.</span>
+<span class="sd">    """</span>
+    <span class="n">i</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">count</span><span class="p">)</span>
+    <span class="n">log_ratio</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">binom</span><span class="o">.</span><span class="n">logpmf</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">nobs</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">)</span> <span class="o">-</span> <span class="n">stats</span><span class="o">.</span><span class="n">binom</span><span class="o">.</span><span class="n">logpmf</span><span class="p">(</span><span class="n">count</span><span class="p">,</span> <span class="n">nobs</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">)</span>
+    <span class="n">log_odds</span> <span class="o">=</span> <span class="p">(</span><span class="n">log_ratio</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">_BINOMTEST_RELERR</span><span class="p">))</span> <span class="o">/</span> <span class="p">(</span><span class="n">count</span> <span class="o">-</span> <span class="n">i</span><span class="p">)</span>
+    <span class="n">p_jump</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="n">log_odds</span><span class="p">))</span>
+    <span class="c1"># The root finding error of limit is far below this relative margin.</span>
+    <span class="n">below</span> <span class="o">=</span> <span class="n">p_jump</span> <span class="o">&lt;</span> <span class="n">limit</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="mf">1e-10</span><span class="p">)</span>
+    <span class="n">i</span><span class="p">,</span> <span class="n">p_jump</span> <span class="o">=</span> <span class="n">i</span><span class="p">[</span><span class="n">below</span><span class="p">],</span> <span class="n">p_jump</span><span class="p">[</span><span class="n">below</span><span class="p">]</span>
+    <span class="n">pval_jump</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">binom</span><span class="o">.</span><span class="n">cdf</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">nobs</span><span class="p">,</span> <span class="n">p_jump</span><span class="p">)</span> <span class="o">+</span> <span class="n">stats</span><span class="o">.</span><span class="n">binom</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span>
+        <span class="n">count</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">nobs</span><span class="p">,</span> <span class="n">p_jump</span>
+    <span class="p">)</span>
+    <span class="n">accepted</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">(</span><span class="n">pval_jump</span> <span class="o">&gt;</span> <span class="n">alpha</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">accepted</span><span class="o">.</span><span class="n">size</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="n">j</span> <span class="o">=</span> <span class="n">accepted</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">func</span><span class="p">(</span><span class="n">p</span><span class="p">):</span>
+        <span class="c1"># the p-value between p_(j-1) and p_j</span>
+        <span class="k">return</span> <span class="p">(</span>
+            <span class="n">stats</span><span class="o">.</span><span class="n">binom</span><span class="o">.</span><span class="n">cdf</span><span class="p">(</span><span class="n">i</span><span class="p">[</span><span class="n">j</span><span class="p">]</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">nobs</span><span class="p">,</span> <span class="n">p</span><span class="p">)</span>
+            <span class="o">+</span> <span class="n">stats</span><span class="o">.</span><span class="n">binom</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">count</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">nobs</span><span class="p">,</span> <span class="n">p</span><span class="p">)</span>
+            <span class="o">-</span> <span class="n">alpha</span>
+        <span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">func</span><span class="p">(</span><span class="n">p_jump</span><span class="p">[</span><span class="n">j</span><span class="p">])</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">p_jump</span><span class="p">[</span><span class="n">j</span><span class="p">]</span>
+    <span class="n">p_low</span> <span class="o">=</span> <span class="n">p_jump</span><span class="p">[</span><span class="n">j</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="k">if</span> <span class="n">j</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="k">else</span> <span class="mf">0.0</span>
+    <span class="k">return</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span>
+        <span class="n">func</span><span class="p">,</span> <span class="n">p_low</span><span class="p">,</span> <span class="n">p_jump</span><span class="p">[</span><span class="n">j</span><span class="p">],</span> <span class="n">xtol</span><span class="o">=</span><span class="n">FLOAT_INFO</span><span class="o">.</span><span class="n">tiny</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mi">4</span> <span class="o">*</span> <span class="n">FLOAT_INFO</span><span class="o">.</span><span class="n">eps</span>
+    <span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_binom_test_rejected_above</span><span class="p">(</span><span class="n">func</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="nb">float</span><span class="p">],</span> <span class="nb">float</span><span class="p">],</span> <span class="n">limit</span><span class="p">:</span> <span class="nb">float</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Step up from an upper limit to the first proportion that binomtest rejects</span>
+
+<span class="sd">    The limits of the "binom_test" interval are proportions where the test</span>
+<span class="sd">    rejects, func(limit) &lt;= 0. At a limit from `_binom_test_lower_outer`,</span>
+<span class="sd">    rounding can leave the p-value of binomtest above alpha.</span>
+<span class="sd">    """</span>
+    <span class="n">step</span> <span class="o">=</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">FLOAT_INFO</span><span class="o">.</span><span class="n">eps</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">limit</span><span class="p">)</span>
+    <span class="n">val</span> <span class="o">=</span> <span class="n">limit</span>
+    <span class="k">while</span> <span class="n">func</span><span class="p">(</span><span class="n">val</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="n">val</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">limit</span> <span class="o">+</span> <span class="n">step</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">)</span>
+        <span class="n">step</span> <span class="o">*=</span> <span class="mi">2</span>
+    <span class="k">return</span> <span class="n">val</span>
+
+
 <div class="viewcode-block" id="proportion_confint">
 <a class="viewcode-back" href="../../../generated/statsmodels.stats.proportion.proportion_confint.html#statsmodels.stats.proportion.proportion_confint">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">proportion_confint</span><span class="p">(</span>
@@ -736,7 +827,15 @@
 <span class="sd">    otherwise produce bounds slightly outside of it.</span>
 
 <span class="sd">    Method "binom_test" directly inverts the binomial test in scipy.stats,</span>
-<span class="sd">    which has discrete steps.</span>
+<span class="sd">    which has discrete steps. The two-sided p-value is not monotone in the</span>
+<span class="sd">    proportion, so that the set of proportions that the test does not reject</span>
+<span class="sd">    can have gaps. The interval is the smallest interval that contains all of</span>
+<span class="sd">    them, as in the R package exactci.</span>
+
+<span class="sd">    .. versionchanged:: 0.16.0</span>
+
+<span class="sd">       Before, a limit could be the inner edge of such a gap, so that the</span>
+<span class="sd">       interval left out proportions that the test does not reject.</span>
 
 <span class="sd">    TODO: binom_test intervals raise an exception in small samples if one</span>
 <span class="sd">       interval bound is close to zero or one.</span>
@@ -836,8 +935,16 @@
                     <span class="n">new_ub</span> <span class="o">=</span> <span class="n">val</span> <span class="o">+</span> <span class="p">(</span><span class="n">upper_bnd</span> <span class="o">-</span> <span class="n">val</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span><span class="o">**</span><span class="n">power</span>
                     <span class="k">while</span> <span class="n">func</span><span class="p">(</span><span class="n">new_ub</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">power</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">:</span>
                         <span class="n">power</span> <span class="o">-=</span> <span class="mi">1</span>
-                        <span class="n">new_ub</span> <span class="o">=</span> <span class="n">val</span> <span class="o">-</span> <span class="p">(</span><span class="n">upper_bnd</span> <span class="o">-</span> <span class="n">val</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span><span class="o">**</span><span class="n">power</span>
+                        <span class="n">new_ub</span> <span class="o">=</span> <span class="n">val</span> <span class="o">+</span> <span class="p">(</span><span class="n">upper_bnd</span> <span class="o">-</span> <span class="n">val</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span><span class="o">**</span><span class="n">power</span>
                     <span class="n">val</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">_bisection_search_conservative</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">_q</span><span class="p">,</span> <span class="n">new_ub</span><span class="p">)</span>
+                <span class="c1"># The set of accepted proportions can have gaps above</span>
+                <span class="c1"># c_work / n, on the side away from 0 (a scan of all</span>
+                <span class="c1"># nobs &lt;= 120 found none below it). If proportions above val</span>
+                <span class="c1"># are accepted, continue outwards to the last of them. The</span>
+                <span class="c1"># p-value of n - c_work at 1 - p is the p-value of c_work at p.</span>
+                <span class="n">outer</span> <span class="o">=</span> <span class="n">_binom_test_lower_outer</span><span class="p">(</span><span class="n">n</span> <span class="o">-</span> <span class="n">c_work</span><span class="p">,</span> <span class="n">n</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">val</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">outer</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="n">val</span> <span class="o">=</span> <span class="n">_binom_test_rejected_above</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">outer</span><span class="p">)</span>
                 <span class="n">ci_upp</span><span class="o">.</span><span class="n">flat</span><span class="p">[</span><span class="n">index</span><span class="p">]</span> <span class="o">=</span> <span class="n">val</span>
             <span class="k">if</span> <span class="n">reverse</span><span class="p">:</span>
                 <span class="n">temp</span> <span class="o">=</span> <span class="n">ci_upp</span><span class="o">.</span><span class="n">flat</span><span class="p">[</span><span class="n">index</span><span class="p">]</span>
@@ -2377,6 +2484,20 @@
 <span class="sd">        Lower and upper confidence limits for the chosen comparison</span>
 <span class="sd">        (`compare`) of the two proportions.</span>
 
+<span class="sd">    Raises</span>
+<span class="sd">    ------</span>
+<span class="sd">    ValueError</span>
+<span class="sd">        If compare is "odds-ratio", and method is "logit" and a count is 0</span>
+<span class="sd">        or equal to its nobs, or method is "logit-smoothed" and both counts</span>
+<span class="sd">        are 0 or both are equal to their nobs. The log odds ratio or its</span>
+<span class="sd">        variance is not finite in these cases.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           Before, these cases raised a ZeroDivisionError for Python</span>
+<span class="sd">           integers, and returned limits of nan, 0 or inf with</span>
+<span class="sd">           RuntimeWarnings for NumPy numbers.</span>
+
 <span class="sd">    See Also</span>
 <span class="sd">    --------</span>
 <span class="sd">    test_proportions_2indep</span>
@@ -2505,6 +2626,24 @@
     <span class="k">elif</span> <span class="n">compare</span> <span class="o">==</span> <span class="s2">"odds-ratio"</span><span class="p">:</span>
         <span class="c1"># odds_ratio = p1 / (1 - p1) / p2 * (1 - p2)</span>
         <span class="k">if</span> <span class="n">method</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"logit"</span><span class="p">,</span> <span class="s2">"logit-adjusted"</span><span class="p">,</span> <span class="s2">"logit-smoothed"</span><span class="p">]:</span>
+            <span class="n">c1</span><span class="p">,</span> <span class="n">n1</span><span class="p">,</span> <span class="n">c2</span><span class="p">,</span> <span class="n">n2</span> <span class="o">=</span> <span class="nb">map</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">,</span> <span class="p">(</span><span class="n">count1</span><span class="p">,</span> <span class="n">nobs1</span><span class="p">,</span> <span class="n">count2</span><span class="p">,</span> <span class="n">nobs2</span><span class="p">))</span>
+            <span class="k">if</span> <span class="n">method</span> <span class="o">==</span> <span class="s2">"logit"</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span>
+                <span class="p">(</span><span class="n">c1</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="o">|</span> <span class="p">(</span><span class="n">c1</span> <span class="o">==</span> <span class="n">n1</span><span class="p">)</span> <span class="o">|</span> <span class="p">(</span><span class="n">c2</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="o">|</span> <span class="p">(</span><span class="n">c2</span> <span class="o">==</span> <span class="n">n2</span><span class="p">)</span>
+            <span class="p">):</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                    <span class="s1">'method "logit" needs counts strictly between 0 and nobs. The '</span>
+                    <span class="s2">"log odds ratio or its variance is not finite if a count is 0 "</span>
+                    <span class="s1">'or equal to nobs. Use method "logit-adjusted" instead.'</span>
+                <span class="p">)</span>
+            <span class="k">if</span> <span class="n">method</span> <span class="o">==</span> <span class="s2">"logit-smoothed"</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span>
+                <span class="p">((</span><span class="n">c1</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">c2</span> <span class="o">==</span> <span class="mi">0</span><span class="p">))</span> <span class="o">|</span> <span class="p">((</span><span class="n">c1</span> <span class="o">==</span> <span class="n">n1</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">c2</span> <span class="o">==</span> <span class="n">n2</span><span class="p">))</span>
+            <span class="p">):</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                    <span class="s1">'method "logit-smoothed" needs counts that are not both 0 and '</span>
+                    <span class="s2">"not both equal to nobs. The smoothing adds nothing to the "</span>
+                    <span class="s2">"empty cells then, and the log odds ratio is not finite. Use "</span>
+                    <span class="s1">'method "logit-adjusted" instead.'</span>
+                <span class="p">)</span>
             <span class="k">if</span> <span class="n">method</span> <span class="o">==</span> <span class="s2">"logit-smoothed"</span><span class="p">:</span>
                 <span class="n">adjusted</span> <span class="o">=</span> <span class="n">_shrink_prob</span><span class="p">(</span>
                     <span class="n">count1</span><span class="p">,</span> <span class="n">nobs1</span><span class="p">,</span> <span class="n">count2</span><span class="p">,</span> <span class="n">nobs2</span><span class="p">,</span> <span class="n">shrink_factor</span><span class="o">=</span><span class="mi">2</span>
@@ -2530,15 +2669,28 @@
             <span class="n">upp</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">odds_ratio_</span><span class="p">)</span> <span class="o">+</span> <span class="n">d_log</span><span class="p">)</span>
 
         <span class="k">elif</span> <span class="n">method</span> <span class="o">==</span> <span class="s2">"score"</span><span class="p">:</span>
-            <span class="n">low</span><span class="p">,</span> <span class="n">upp</span> <span class="o">=</span> <span class="n">_score_confint_inversion</span><span class="p">(</span>
-                <span class="n">count1</span><span class="p">,</span>
-                <span class="n">nobs1</span><span class="p">,</span>
-                <span class="n">count2</span><span class="p">,</span>
-                <span class="n">nobs2</span><span class="p">,</span>
-                <span class="n">compare</span><span class="o">=</span><span class="n">compare</span><span class="p">,</span>
-                <span class="n">alpha</span><span class="o">=</span><span class="n">alpha</span><span class="p">,</span>
-                <span class="n">correction</span><span class="o">=</span><span class="n">correction</span><span class="p">,</span>
-            <span class="p">)</span>
+            <span class="k">if</span> <span class="n">count1</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">nobs1</span><span class="p">)</span> <span class="ow">or</span> <span class="n">count2</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">nobs2</span><span class="p">):</span>
+                <span class="c1"># The estimate is 0, inf or not defined, and a limit is 0 or</span>
+                <span class="c1"># inf. The logit interval gives no starting values.</span>
+                <span class="n">low</span><span class="p">,</span> <span class="n">upp</span> <span class="o">=</span> <span class="n">_score_confint_inversion_ratio</span><span class="p">(</span>
+                    <span class="n">count1</span><span class="p">,</span>
+                    <span class="n">nobs1</span><span class="p">,</span>
+                    <span class="n">count2</span><span class="p">,</span>
+                    <span class="n">nobs2</span><span class="p">,</span>
+                    <span class="n">alpha</span><span class="o">=</span><span class="n">alpha</span><span class="p">,</span>
+                    <span class="n">correction</span><span class="o">=</span><span class="n">correction</span><span class="p">,</span>
+                    <span class="n">compare</span><span class="o">=</span><span class="s2">"odds-ratio"</span><span class="p">,</span>
+                <span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">low</span><span class="p">,</span> <span class="n">upp</span> <span class="o">=</span> <span class="n">_score_confint_inversion</span><span class="p">(</span>
+                    <span class="n">count1</span><span class="p">,</span>
+                    <span class="n">nobs1</span><span class="p">,</span>
+                    <span class="n">count2</span><span class="p">,</span>
+                    <span class="n">nobs2</span><span class="p">,</span>
+                    <span class="n">compare</span><span class="o">=</span><span class="n">compare</span><span class="p">,</span>
+                    <span class="n">alpha</span><span class="o">=</span><span class="n">alpha</span><span class="p">,</span>
+                    <span class="n">correction</span><span class="o">=</span><span class="n">correction</span><span class="p">,</span>
+                <span class="p">)</span>
 
         <span class="k">else</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"method not recognized"</span><span class="p">)</span>
@@ -3794,12 +3946,17 @@
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
 <span class="sd">    low : float</span>
-<span class="sd">        Lower confidence bound.</span>
+<span class="sd">        Lower confidence bound. For `diff`, it is -1 if the estimate is -1.</span>
 <span class="sd">    upp : float</span>
-<span class="sd">        Upper confidence bound.</span>
+<span class="sd">        Upper confidence bound. For `diff`, it is 1 if the estimate is 1.</span>
 <span class="sd">    """</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">func</span><span class="p">(</span><span class="n">v</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">compare</span> <span class="o">==</span> <span class="s2">"diff"</span> <span class="ow">and</span> <span class="n">v</span> <span class="o">==</span> <span class="n">param</span><span class="p">:</span>
+            <span class="c1"># The p-value is 1 at the estimate. The score test divides 0 by 0</span>
+            <span class="c1"># there if both counts are 0, both are equal to nobs, or the</span>
+            <span class="c1"># estimate is -1 or 1.</span>
+            <span class="k">return</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">alpha</span>
         <span class="n">r</span> <span class="o">=</span> <span class="n">test_proportions_2indep</span><span class="p">(</span>
             <span class="n">count1</span><span class="p">,</span>
             <span class="n">nobs1</span><span class="p">,</span>
@@ -3813,17 +3970,21 @@
         <span class="p">)</span>
         <span class="k">return</span> <span class="n">r</span><span class="o">.</span><span class="n">pvalue</span> <span class="o">-</span> <span class="n">alpha</span>
 
-    <span class="n">rt0</span> <span class="o">=</span> <span class="n">test_proportions_2indep</span><span class="p">(</span>
-        <span class="n">count1</span><span class="p">,</span>
-        <span class="n">nobs1</span><span class="p">,</span>
-        <span class="n">count2</span><span class="p">,</span>
-        <span class="n">nobs2</span><span class="p">,</span>
-        <span class="n">value</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
-        <span class="n">compare</span><span class="o">=</span><span class="n">compare</span><span class="p">,</span>
-        <span class="n">method</span><span class="o">=</span><span class="s2">"score"</span><span class="p">,</span>
-        <span class="n">correction</span><span class="o">=</span><span class="n">correction</span><span class="p">,</span>
-        <span class="n">alternative</span><span class="o">=</span><span class="s2">"two-sided"</span><span class="p">,</span>
-    <span class="p">)</span>
+    <span class="c1"># only the estimates are used. The default null value, equal proportions,</span>
+    <span class="c1"># avoids the degenerate ratio of 0, which divides 0 by 0. The statistic is</span>
+    <span class="c1"># still 0 / 0 if both counts are 0 or both are equal to nobs.</span>
+    <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+        <span class="n">rt0</span> <span class="o">=</span> <span class="n">test_proportions_2indep</span><span class="p">(</span>
+            <span class="n">count1</span><span class="p">,</span>
+            <span class="n">nobs1</span><span class="p">,</span>
+            <span class="n">count2</span><span class="p">,</span>
+            <span class="n">nobs2</span><span class="p">,</span>
+            <span class="n">value</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+            <span class="n">compare</span><span class="o">=</span><span class="n">compare</span><span class="p">,</span>
+            <span class="n">method</span><span class="o">=</span><span class="s2">"score"</span><span class="p">,</span>
+            <span class="n">correction</span><span class="o">=</span><span class="n">correction</span><span class="p">,</span>
+            <span class="n">alternative</span><span class="o">=</span><span class="s2">"two-sided"</span><span class="p">,</span>
+        <span class="p">)</span>
 
     <span class="c1"># use default method to get starting values</span>
     <span class="c1"># this will not work if score confint becomes default</span>
@@ -3867,26 +4028,39 @@
                 <span class="n">x</span> <span class="o">=</span> <span class="n">x</span> <span class="o">+</span> <span class="mf">0.5</span> <span class="o">*</span> <span class="p">(</span><span class="n">limit</span> <span class="o">-</span> <span class="n">x</span><span class="p">)</span>
             <span class="k">return</span> <span class="n">x</span>
 
-        <span class="n">ub</span> <span class="o">=</span> <span class="n">_expand</span><span class="p">(</span><span class="n">ub</span><span class="p">,</span> <span class="mf">0.99999</span><span class="p">)</span>
-        <span class="n">lb</span> <span class="o">=</span> <span class="n">_expand</span><span class="p">(</span><span class="n">lb</span><span class="p">,</span> <span class="o">-</span><span class="mf">0.99999</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">param</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="n">ub</span> <span class="o">=</span> <span class="n">_expand</span><span class="p">(</span><span class="n">ub</span><span class="p">,</span> <span class="mf">0.99999</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">param</span> <span class="o">&gt;</span> <span class="o">-</span><span class="mi">1</span><span class="p">:</span>
+            <span class="n">lb</span> <span class="o">=</span> <span class="n">_expand</span><span class="p">(</span><span class="n">lb</span><span class="p">,</span> <span class="o">-</span><span class="mf">0.99999</span><span class="p">)</span>
 
-    <span class="c1"># root finding for confint bounds</span>
-    <span class="n">upp</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">param</span><span class="p">,</span> <span class="n">ub</span><span class="p">)</span>
-    <span class="n">low</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">lb</span><span class="p">,</span> <span class="n">param</span><span class="p">)</span>
+    <span class="c1"># root finding for confint bounds. If the estimate of the difference is -1</span>
+    <span class="c1"># or 1, then it is also a limit, the p-value is 1 there.</span>
+    <span class="k">if</span> <span class="n">compare</span> <span class="o">==</span> <span class="s2">"diff"</span> <span class="ow">and</span> <span class="n">param</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="n">upp</span> <span class="o">=</span> <span class="mf">1.0</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">upp</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">param</span><span class="p">,</span> <span class="n">ub</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">compare</span> <span class="o">==</span> <span class="s2">"diff"</span> <span class="ow">and</span> <span class="n">param</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">:</span>
+        <span class="n">low</span> <span class="o">=</span> <span class="o">-</span><span class="mf">1.0</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">low</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">lb</span><span class="p">,</span> <span class="n">param</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">low</span><span class="p">,</span> <span class="n">upp</span></div>
 
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_score_confint_inversion_ratio</span><span class="p">(</span>
-    <span class="n">count1</span><span class="p">,</span> <span class="n">nobs1</span><span class="p">,</span> <span class="n">count2</span><span class="p">,</span> <span class="n">nobs2</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">correction</span><span class="o">=</span><span class="kc">True</span>
+    <span class="n">count1</span><span class="p">,</span> <span class="n">nobs1</span><span class="p">,</span> <span class="n">count2</span><span class="p">,</span> <span class="n">nobs2</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">correction</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">compare</span><span class="o">=</span><span class="s2">"ratio"</span>
 <span class="p">):</span>
 <span class="w">    </span><span class="sd">"""</span>
-<span class="sd">    Compute score confidence interval of the risk ratio by inverting the test</span>
+<span class="sd">    Compute score confidence interval of the risk or odds ratio by inversion</span>
 
-<span class="sd">    This is used if a count is equal to nobs. Then the closed form of</span>
-<span class="sd">    Koopman/Nam in `_confint_riskratio_koopman` does not apply, because the</span>
-<span class="sd">    constrained estimate is on the boundary of the parameter space for</span>
-<span class="sd">    part of the range of the ratio.</span>
+<span class="sd">    For the risk ratio, this is used if a count is equal to nobs. Then the</span>
+<span class="sd">    closed form of Koopman/Nam in `_confint_riskratio_koopman` does not apply,</span>
+<span class="sd">    because the constrained estimate is on the boundary of the parameter space</span>
+<span class="sd">    for part of the range of the ratio.</span>
+
+<span class="sd">    For the odds ratio, this is used if a count is 0 or equal to nobs. Then</span>
+<span class="sd">    the estimate is 0, inf or not defined, and `_score_confint_inversion` has</span>
+<span class="sd">    no starting values.</span>
 
 <span class="sd">    Parameters</span>
 <span class="sd">    ----------</span>
@@ -3900,15 +4074,20 @@
 <span class="sd">    correction : bool, optional</span>
 <span class="sd">        If correction is True (default), then the Miettinen and Nurminen</span>
 <span class="sd">        small sample correction to the variance nobs / (nobs - 1) is used.</span>
+<span class="sd">    compare : {"ratio", "odds-ratio"}, optional</span>
+<span class="sd">        The risk ratio p1 / p2 or the odds ratio p1 / (1 - p1) / (p2 / (1 - p2)).</span>
+<span class="sd">        For the odds ratio, a count must be 0 or equal to nobs.</span>
 
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
 <span class="sd">    low : float</span>
-<span class="sd">        Lower confidence bound, it is 0 if count1 is 0.</span>
+<span class="sd">        Lower confidence bound, it is 0 if count1 is 0, and for the odds ratio</span>
+<span class="sd">        also if count2 is equal to nobs2.</span>
 <span class="sd">    upp : float</span>
-<span class="sd">        Upper confidence bound, it is inf if count2 is 0.</span>
+<span class="sd">        Upper confidence bound, it is inf if count2 is 0, and for the odds</span>
+<span class="sd">        ratio also if count1 is equal to nobs1.</span>
 <span class="sd">    """</span>
-    <span class="k">if</span> <span class="n">count1</span> <span class="o">==</span> <span class="n">nobs1</span> <span class="ow">and</span> <span class="n">count2</span> <span class="o">==</span> <span class="n">nobs2</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">compare</span> <span class="o">==</span> <span class="s2">"ratio"</span> <span class="ow">and</span> <span class="n">count1</span> <span class="o">==</span> <span class="n">nobs1</span> <span class="ow">and</span> <span class="n">count2</span> <span class="o">==</span> <span class="n">nobs2</span><span class="p">:</span>
         <span class="c1"># The estimate is ratio=1, where the score test is 0 / 0. For ratio &gt; 1</span>
         <span class="c1"># the constrained estimate is p1 = 1, p2 = 1 / ratio, and for ratio &lt; 1</span>
         <span class="c1"># it is p1 = ratio, p2 = 1. The squared score statistic is then</span>
@@ -3920,6 +4099,18 @@
             <span class="n">c_z2</span> <span class="o">*=</span> <span class="n">nobs</span> <span class="o">/</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">nobs1</span> <span class="o">/</span> <span class="p">(</span><span class="n">nobs1</span> <span class="o">+</span> <span class="n">c_z2</span><span class="p">),</span> <span class="mi">1</span> <span class="o">+</span> <span class="n">c_z2</span> <span class="o">/</span> <span class="n">nobs2</span>
 
+    <span class="c1"># The p-value stays above alpha towards a ratio of 0 if the estimate is 0,</span>
+    <span class="c1"># and towards a ratio of inf if it is inf. Then the limit is 0 or inf.</span>
+    <span class="k">if</span> <span class="n">compare</span> <span class="o">==</span> <span class="s2">"ratio"</span><span class="p">:</span>
+        <span class="n">low_zero</span><span class="p">,</span> <span class="n">upp_inf</span> <span class="o">=</span> <span class="n">count1</span> <span class="o">==</span> <span class="mi">0</span><span class="p">,</span> <span class="n">count2</span> <span class="o">==</span> <span class="mi">0</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="c1"># the odds ratio is 0 if p1 = 0 or p2 = 1, and inf if p1 = 1 or p2 = 0</span>
+        <span class="n">low_zero</span> <span class="o">=</span> <span class="n">count1</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">count2</span> <span class="o">==</span> <span class="n">nobs2</span>
+        <span class="n">upp_inf</span> <span class="o">=</span> <span class="n">count2</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">count1</span> <span class="o">==</span> <span class="n">nobs1</span>
+    <span class="k">if</span> <span class="n">low_zero</span> <span class="ow">and</span> <span class="n">upp_inf</span><span class="p">:</span>
+        <span class="c1"># The ratio is not defined, the p-value is 1 for all values</span>
+        <span class="k">return</span> <span class="mf">0.0</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
+
     <span class="k">def</span><span class="w"> </span><span class="nf">func</span><span class="p">(</span><span class="n">log_ratio</span><span class="p">):</span>
         <span class="n">res</span> <span class="o">=</span> <span class="n">score_test_proportions_2indep</span><span class="p">(</span>
             <span class="n">count1</span><span class="p">,</span>
@@ -3927,7 +4118,7 @@
             <span class="n">count2</span><span class="p">,</span>
             <span class="n">nobs2</span><span class="p">,</span>
             <span class="n">value</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">log_ratio</span><span class="p">),</span>
-            <span class="n">compare</span><span class="o">=</span><span class="s2">"ratio"</span><span class="p">,</span>
+            <span class="n">compare</span><span class="o">=</span><span class="n">compare</span><span class="p">,</span>
             <span class="n">correction</span><span class="o">=</span><span class="n">correction</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="k">return</span> <span class="n">res</span><span class="o">.</span><span class="n">pvalue</span> <span class="o">-</span> <span class="n">alpha</span>
@@ -3946,24 +4137,31 @@
         <span class="n">bracket</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">((</span><span class="n">log_inside</span><span class="p">,</span> <span class="n">log_outside</span><span class="p">))</span>
         <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="o">*</span><span class="n">bracket</span><span class="p">))</span>
 
-    <span class="k">if</span> <span class="n">count1</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">count2</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
-        <span class="c1"># The p-value is 1 at the estimate</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">low_zero</span> <span class="ow">or</span> <span class="n">upp_inf</span><span class="p">):</span>
+        <span class="c1"># The p-value is 1 at the estimate (only the risk ratio gets here)</span>
         <span class="n">log_inside</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">count1</span> <span class="o">/</span> <span class="n">nobs1</span> <span class="o">*</span> <span class="n">nobs2</span> <span class="o">/</span> <span class="n">count2</span><span class="p">)</span>
     <span class="k">else</span><span class="p">:</span>
-        <span class="c1"># The estimate is 0 or inf. Start at the log-adjusted estimate and move</span>
-        <span class="c1"># to the side where the p-value goes to 1.</span>
-        <span class="n">log_inside</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span>
-            <span class="p">(</span><span class="n">count1</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">nobs1</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs2</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">count2</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">)</span>
-        <span class="p">)</span>
+        <span class="c1"># The estimate is 0 or inf. Start at the estimate with 0.5 added to</span>
+        <span class="c1"># the counts (log-adjusted or logit-adjusted) and move to the side</span>
+        <span class="c1"># where the p-value goes to 1.</span>
+        <span class="k">if</span> <span class="n">compare</span> <span class="o">==</span> <span class="s2">"ratio"</span><span class="p">:</span>
+            <span class="n">log_inside</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span>
+                <span class="p">(</span><span class="n">count1</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">nobs1</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs2</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">count2</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">)</span>
+            <span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">log_inside</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span>
+                <span class="p">(</span><span class="n">count1</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">)</span>
+                <span class="o">/</span> <span class="p">(</span><span class="n">nobs1</span> <span class="o">-</span> <span class="n">count1</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">)</span>
+                <span class="o">*</span> <span class="p">(</span><span class="n">nobs2</span> <span class="o">-</span> <span class="n">count2</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">)</span>
+                <span class="o">/</span> <span class="p">(</span><span class="n">count2</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">)</span>
+            <span class="p">)</span>
         <span class="k">for</span> <span class="n">step</span> <span class="ow">in</span> <span class="mf">2.0</span> <span class="o">**</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">9</span><span class="p">):</span>
             <span class="k">if</span> <span class="n">func</span><span class="p">(</span><span class="n">log_inside</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
                 <span class="k">break</span>
-            <span class="n">log_inside</span> <span class="o">+=</span> <span class="n">step</span> <span class="k">if</span> <span class="n">count2</span> <span class="o">==</span> <span class="mi">0</span> <span class="k">else</span> <span class="o">-</span><span class="n">step</span>
+            <span class="n">log_inside</span> <span class="o">+=</span> <span class="n">step</span> <span class="k">if</span> <span class="n">upp_inf</span> <span class="k">else</span> <span class="o">-</span><span class="n">step</span>
 
-    <span class="c1"># The p-value stays above alpha towards a ratio of 0 if count1 is 0, and</span>
-    <span class="c1"># towards a ratio of inf if count2 is 0. Then the limit is 0 or inf.</span>
-    <span class="n">low</span> <span class="o">=</span> <span class="mf">0.0</span> <span class="k">if</span> <span class="n">count1</span> <span class="o">==</span> <span class="mi">0</span> <span class="k">else</span> <span class="n">limit</span><span class="p">(</span><span class="n">log_inside</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span>
-    <span class="n">upp</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span> <span class="k">if</span> <span class="n">count2</span> <span class="o">==</span> <span class="mi">0</span> <span class="k">else</span> <span class="n">limit</span><span class="p">(</span><span class="n">log_inside</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="n">low</span> <span class="o">=</span> <span class="mf">0.0</span> <span class="k">if</span> <span class="n">low_zero</span> <span class="k">else</span> <span class="n">limit</span><span class="p">(</span><span class="n">log_inside</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span>
+    <span class="n">upp</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span> <span class="k">if</span> <span class="n">upp_inf</span> <span class="k">else</span> <span class="n">limit</span><span class="p">(</span><span class="n">log_inside</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">low</span><span class="p">,</span> <span class="n">upp</span>
 
 
