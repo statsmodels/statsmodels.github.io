@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tsa.statespace.dynamic_factor_mq &#8212; statsmodels 0.16.0 (+4613)</title>
+    <title>statsmodels.tsa.statespace.dynamic_factor_mq &#8212; statsmodels 0.16.0 (+4618)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+4613)" />
+  <meta name="docsearch:version" content="0.16.0 (+4618)" />
     <meta name="docbuild:last-update" content="Dec 11, 2026"/>
   
     
@@ -3169,6 +3169,13 @@
 <span class="sd">        transformed : bool, optional</span>
 <span class="sd">            Whether or not `start_params` is already transformed. Default is</span>
 <span class="sd">            True.</span>
+
+<span class="sd">            .. versionchanged:: 0.16.0</span>
+
+<span class="sd">               With ``transformed=False``, the start parameters are</span>
+<span class="sd">               transformed once. When the EM iterations restarted (see</span>
+<span class="sd">               `em_initialization`), they restarted from the transformed</span>
+<span class="sd">               start parameters transformed a second time.</span>
 <span class="sd">        cov_type : str, optional</span>
 <span class="sd">            The `cov_type` keyword governs the method for calculating the</span>
 <span class="sd">            covariance matrix of parameter estimates. Can be one of:</span>
@@ -3221,6 +3228,16 @@
 <span class="sd">            initialization, these states are switched to a diffuse</span>
 <span class="sd">            initialization (with an `EstimationWarning`) and the EM</span>
 <span class="sd">            iterations restart.</span>
+
+<span class="sd">            .. versionchanged:: 0.16.0</span>
+
+<span class="sd">               Every block of factors is checked, also with a global</span>
+<span class="sd">               initialization. In models without idiosyncratic AR(1) terms</span>
+<span class="sd">               and quarterly variables, only the first block of factors was</span>
+<span class="sd">               checked, and only with a global initialization, so a</span>
+<span class="sd">               non-stationary block could keep its stationary initialization</span>
+<span class="sd">               (with a loglikelihood of 0). In other models, a global</span>
+<span class="sd">               initialization raised an error.</span>
 <span class="sd">        mstep_method : {'missing', 'nonmissing'}, optional</span>
 <span class="sd">            The EM algorithm maximization step. If there are no NaN values</span>
 <span class="sd">            in the dataset, this can be set to "nonmissing" (which is slightly</span>
@@ -3314,35 +3331,35 @@
                 <span class="n">init</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initialization</span>
                 <span class="n">iloc</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">k_states</span><span class="p">)</span>
 
-                <span class="c1"># We may only have global initialization if we have no</span>
-                <span class="c1"># quarterly variables and idiosyncratic_ar1=False</span>
-                <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_endog_Q</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">idiosyncratic_ar1</span><span class="p">:</span>
-                    <span class="n">block</span> <span class="o">=</span> <span class="n">s</span><span class="o">.</span><span class="n">factor_blocks</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
-                    <span class="k">if</span> <span class="n">init</span><span class="o">.</span><span class="n">initialization_type</span> <span class="o">==</span> <span class="s2">"stationary"</span><span class="p">:</span>
+                <span class="c1"># A global initialization applies to every block of states. A</span>
+                <span class="c1"># global stationary initialization is the stationary</span>
+                <span class="c1"># initialization of each block (the transition and state</span>
+                <span class="c1"># covariance matrices are block diagonal), so the blocks are</span>
+                <span class="c1"># used instead, and a single block can be switched to diffuse.</span>
+                <span class="c1"># (With a single block of factors and no other states, the</span>
+                <span class="c1"># initialization of the blocks is again global.)</span>
+                <span class="k">if</span> <span class="n">init</span><span class="o">.</span><span class="n">initialization_type</span> <span class="o">==</span> <span class="s2">"stationary"</span><span class="p">:</span>
+                    <span class="n">init</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_default_initialization</span><span class="p">()</span>
+                <span class="n">global_type</span> <span class="o">=</span> <span class="n">init</span><span class="o">.</span><span class="n">initialization_type</span>
+
+                <span class="c1"># Factor blocks</span>
+                <span class="k">for</span> <span class="n">block</span> <span class="ow">in</span> <span class="n">s</span><span class="o">.</span><span class="n">factor_blocks</span><span class="p">:</span>
+                    <span class="n">b</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">iloc</span><span class="p">[</span><span class="n">block</span><span class="p">[</span><span class="s2">"factors"</span><span class="p">]])</span>
+                    <span class="n">init_type</span> <span class="o">=</span> <span class="n">global_type</span> <span class="ow">or</span> <span class="n">init</span><span class="o">.</span><span class="n">blocks</span><span class="p">[</span><span class="n">b</span><span class="p">]</span><span class="o">.</span><span class="n">initialization_type</span>
+                    <span class="k">if</span> <span class="n">init_type</span> <span class="o">==</span> <span class="s2">"stationary"</span><span class="p">:</span>
                         <span class="n">Tb</span> <span class="o">=</span> <span class="n">T</span><span class="p">[</span><span class="n">block</span><span class="p">[</span><span class="s2">"factors"</span><span class="p">],</span> <span class="n">block</span><span class="p">[</span><span class="s2">"factors"</span><span class="p">]]</span>
                         <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvals</span><span class="p">(</span><span class="n">Tb</span><span class="p">)</span> <span class="o">&lt;</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="mf">1e-10</span><span class="p">)):</span>
                             <span class="n">init</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">block</span><span class="p">[</span><span class="s2">"factors"</span><span class="p">],</span> <span class="s2">"diffuse"</span><span class="p">)</span>
                             <span class="n">switch_init</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
                                 <span class="s2">"factor block:"</span>
                                 <span class="sa">f</span><span class="s2">" </span><span class="si">{</span><span class="nb">tuple</span><span class="p">(</span><span class="n">block</span><span class="o">.</span><span class="n">factor_names</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-                <span class="k">else</span><span class="p">:</span>
-                    <span class="c1"># Factor blocks</span>
-                    <span class="k">for</span> <span class="n">block</span> <span class="ow">in</span> <span class="n">s</span><span class="o">.</span><span class="n">factor_blocks</span><span class="p">:</span>
-                        <span class="n">b</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">iloc</span><span class="p">[</span><span class="n">block</span><span class="p">[</span><span class="s2">"factors"</span><span class="p">]])</span>
-                        <span class="n">init_type</span> <span class="o">=</span> <span class="n">init</span><span class="o">.</span><span class="n">blocks</span><span class="p">[</span><span class="n">b</span><span class="p">]</span><span class="o">.</span><span class="n">initialization_type</span>
-                        <span class="k">if</span> <span class="n">init_type</span> <span class="o">==</span> <span class="s2">"stationary"</span><span class="p">:</span>
-                            <span class="n">Tb</span> <span class="o">=</span> <span class="n">T</span><span class="p">[</span><span class="n">block</span><span class="p">[</span><span class="s2">"factors"</span><span class="p">],</span> <span class="n">block</span><span class="p">[</span><span class="s2">"factors"</span><span class="p">]]</span>
-                            <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvals</span><span class="p">(</span><span class="n">Tb</span><span class="p">)</span> <span class="o">&lt;</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="mf">1e-10</span><span class="p">)):</span>
-                                <span class="n">init</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">block</span><span class="p">[</span><span class="s2">"factors"</span><span class="p">],</span> <span class="s2">"diffuse"</span><span class="p">)</span>
-                                <span class="n">switch_init</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
-                                    <span class="s2">"factor block:"</span>
-                                    <span class="sa">f</span><span class="s2">" </span><span class="si">{</span><span class="nb">tuple</span><span class="p">(</span><span class="n">block</span><span class="o">.</span><span class="n">factor_names</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 
                 <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">idiosyncratic_ar1</span><span class="p">:</span>
                     <span class="n">endog_names</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_endog_names</span><span class="p">(</span><span class="n">as_string</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
                     <span class="c1"># Monthly variables</span>
                     <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">s</span><span class="p">[</span><span class="s2">"idio_ar_M"</span><span class="p">]</span><span class="o">.</span><span class="n">start</span><span class="p">,</span> <span class="n">s</span><span class="p">[</span><span class="s2">"idio_ar_M"</span><span class="p">]</span><span class="o">.</span><span class="n">stop</span><span class="p">):</span>
-                        <span class="n">init_type</span> <span class="o">=</span> <span class="n">init</span><span class="o">.</span><span class="n">blocks</span><span class="p">[(</span><span class="n">j</span><span class="p">,)]</span><span class="o">.</span><span class="n">initialization_type</span>
+                        <span class="n">init_type</span> <span class="o">=</span> <span class="p">(</span>
+                            <span class="n">global_type</span> <span class="ow">or</span> <span class="n">init</span><span class="o">.</span><span class="n">blocks</span><span class="p">[(</span><span class="n">j</span><span class="p">,)]</span><span class="o">.</span><span class="n">initialization_type</span><span class="p">)</span>
                         <span class="k">if</span> <span class="n">init_type</span> <span class="o">==</span> <span class="s2">"stationary"</span><span class="p">:</span>
                             <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">T</span><span class="p">[</span><span class="n">j</span><span class="p">,</span> <span class="n">j</span><span class="p">])</span> <span class="o">&lt;</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="mf">1e-10</span><span class="p">):</span>
                                 <span class="n">init</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">j</span><span class="p">,</span> <span class="s2">"diffuse"</span><span class="p">)</span>
@@ -3354,7 +3371,8 @@
                     <span class="c1"># Quarterly variables</span>
                     <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_endog_Q</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
                         <span class="n">b</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">iloc</span><span class="p">[</span><span class="n">s</span><span class="p">[</span><span class="s2">"idio_ar_Q"</span><span class="p">]])</span>
-                        <span class="n">init_type</span> <span class="o">=</span> <span class="n">init</span><span class="o">.</span><span class="n">blocks</span><span class="p">[</span><span class="n">b</span><span class="p">]</span><span class="o">.</span><span class="n">initialization_type</span>
+                        <span class="n">init_type</span> <span class="o">=</span> <span class="p">(</span>
+                            <span class="n">global_type</span> <span class="ow">or</span> <span class="n">init</span><span class="o">.</span><span class="n">blocks</span><span class="p">[</span><span class="n">b</span><span class="p">]</span><span class="o">.</span><span class="n">initialization_type</span><span class="p">)</span>
                         <span class="k">if</span> <span class="n">init_type</span> <span class="o">==</span> <span class="s2">"stationary"</span><span class="p">:</span>
                             <span class="n">Tb</span> <span class="o">=</span> <span class="n">T</span><span class="p">[</span><span class="n">s</span><span class="p">[</span><span class="s2">"idio_ar_Q"</span><span class="p">],</span> <span class="n">s</span><span class="p">[</span><span class="s2">"idio_ar_Q"</span><span class="p">]]</span>
                             <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvals</span><span class="p">(</span><span class="n">Tb</span><span class="p">)</span> <span class="o">&lt;</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="mf">1e-10</span><span class="p">)):</span>
@@ -3370,8 +3388,10 @@
                          <span class="s2">" switched to diffuse for the following: "</span>
                          <span class="sa">f</span><span class="s2">" </span><span class="si">{</span><span class="n">switch_init</span><span class="si">}</span><span class="s2">, and fitting was restarted."</span><span class="p">,</span>
                          <span class="n">EstimationWarning</span><span class="p">,</span> <span class="n">stacklevel</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initialization</span> <span class="o">=</span> <span class="n">init</span>
+                    <span class="c1"># The parameters in `params` are transformed</span>
                     <span class="n">results</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">fit_em</span><span class="p">(</span>
-                        <span class="n">start_params</span><span class="o">=</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">transformed</span><span class="o">=</span><span class="n">transformed</span><span class="p">,</span>
+                        <span class="n">start_params</span><span class="o">=</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">transformed</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
                         <span class="n">cov_type</span><span class="o">=</span><span class="n">cov_type</span><span class="p">,</span> <span class="n">cov_kwds</span><span class="o">=</span><span class="n">cov_kwds</span><span class="p">,</span>
                         <span class="n">maxiter</span><span class="o">=</span><span class="n">maxiter</span><span class="p">,</span> <span class="n">tolerance</span><span class="o">=</span><span class="n">tolerance</span><span class="p">,</span>
                         <span class="n">em_initialization</span><span class="o">=</span><span class="n">em_initialization</span><span class="p">,</span>
