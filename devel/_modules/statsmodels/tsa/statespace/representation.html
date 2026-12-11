@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tsa.statespace.representation &#8212; statsmodels 0.16.0 (+4564)</title>
+    <title>statsmodels.tsa.statespace.representation &#8212; statsmodels 0.16.0 (+4574)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+4564)" />
+  <meta name="docsearch:version" content="0.16.0 (+4574)" />
     <meta name="docbuild:last-update" content="Dec 11, 2026"/>
   
     
@@ -568,6 +568,7 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.compat.numpy</span><span class="w"> </span><span class="kn">import</span> <span class="n">inplace_reshape</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">scipy.linalg</span><span class="w"> </span><span class="kn">import</span> <span class="n">lapack</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">array_like</span>
 
@@ -581,6 +582,66 @@
     <span class="s2">" not exist. Use a different initialization, such as"</span>
     <span class="s2">" 'approximate_diffuse', for non-stationary models."</span>
 <span class="p">)</span>
+
+<span class="n">_EXPLOSIVE_MESSAGE</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="s2">"The transition matrix of the states with stationary initialization has"</span>
+    <span class="s2">" an eigenvalue of modulus </span><span class="si">{modulus:.6g}</span><span class="s2">, outside the unit circle, so the"</span>
+    <span class="s2">" states are explosive and their stationary distribution, from which the"</span>
+    <span class="s2">" initial state would be drawn, does not exist. Use stationary"</span>
+    <span class="s2">" parameters, which fit keeps in models created with"</span>
+    <span class="s2">" enforce_stationarity=True, or a diffuse initialization, such as"</span>
+    <span class="s2">" 'approximate_diffuse', for non-stationary models."</span>
+<span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_explosive_stationary_modulus</span><span class="p">(</span><span class="n">initialization</span><span class="p">,</span> <span class="n">initial_state_cov</span><span class="p">,</span> <span class="n">transition</span><span class="p">):</span>
+    <span class="c1"># For an explosive transition matrix, the discrete Lyapunov equation of the</span>
+    <span class="c1"># stationary initial state covariance has a solution, but it is not a</span>
+    <span class="c1"># covariance matrix if the shocks reach the explosive states. Returns the</span>
+    <span class="c1"># largest modulus of the eigenvalues of the transition matrix of the first</span>
+    <span class="c1"># block of states with stationary initialization whose solution has a</span>
+    <span class="c1"># negative eigenvalue and whose transition matrix is explosive, or None.</span>
+    <span class="n">cov</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">initial_state_cov</span><span class="p">)</span>
+    <span class="n">eps</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span>
+    <span class="k">for</span> <span class="n">index</span> <span class="ow">in</span> <span class="n">initialization</span><span class="o">.</span><span class="n">_stationary_blocks</span><span class="p">():</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">index</span><span class="p">)</span> <span class="o">==</span> <span class="n">cov</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]:</span>
+            <span class="n">block_cov</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">real</span><span class="p">(</span><span class="n">cov</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">block_cov</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">real</span><span class="p">(</span><span class="n">cov</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ix_</span><span class="p">(</span><span class="n">index</span><span class="p">,</span> <span class="n">index</span><span class="p">)])</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">block_cov</span><span class="p">)):</span>
+            <span class="c1"># Parameters that are not finite give a NaN loglikelihood anyway</span>
+            <span class="k">continue</span>
+        <span class="c1"># A positive definite solution, the usual case, is a covariance</span>
+        <span class="c1"># matrix. Its Cholesky factorization tells this apart cheaply, which</span>
+        <span class="c1"># matters since MLEModel.loglike checks every evaluation.</span>
+        <span class="k">if</span> <span class="n">lapack</span><span class="o">.</span><span class="n">dpotrf</span><span class="p">(</span><span class="n">block_cov</span><span class="p">,</span> <span class="n">lower</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">clean</span><span class="o">=</span><span class="mi">0</span><span class="p">)[</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">continue</span>
+        <span class="c1"># A negative eigenvalue that is small compared with the largest one</span>
+        <span class="c1"># is a rounding error, with the tolerance of the unit root check</span>
+        <span class="n">cov_eigvals</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvalsh</span><span class="p">(</span><span class="n">block_cov</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">min</span><span class="p">(</span><span class="n">cov_eigvals</span><span class="p">)</span> <span class="o">&gt;=</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">eps</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">cov_eigvals</span><span class="p">)):</span>
+            <span class="k">continue</span>
+        <span class="c1"># The product of the largest eigenvalue of the transition matrix and</span>
+        <span class="c1"># its conjugate must exceed 1 by more than the tolerance of the unit</span>
+        <span class="c1"># root check, which covers moduli closer to 1 if a variance is negative</span>
+        <span class="n">block</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">real</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">transition</span><span class="p">)[</span><span class="n">np</span><span class="o">.</span><span class="n">ix_</span><span class="p">(</span><span class="n">index</span><span class="p">,</span> <span class="n">index</span><span class="p">)])</span>
+        <span class="n">modulus</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvals</span><span class="p">(</span><span class="n">block</span><span class="p">)))</span>
+        <span class="k">if</span> <span class="n">modulus</span><span class="o">**</span><span class="mi">2</span> <span class="o">&gt;</span> <span class="mi">1</span> <span class="o">+</span> <span class="n">eps</span><span class="o">**</span><span class="mf">0.25</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">modulus</span>
+    <span class="k">return</span> <span class="kc">None</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_check_explosive_stationary</span><span class="p">(</span><span class="n">initialization</span><span class="p">,</span> <span class="n">initial_state_cov</span><span class="p">,</span> <span class="n">transition</span><span class="p">):</span>
+    <span class="c1"># A simulation cannot draw the initial state from the stationary</span>
+    <span class="c1"># initialization of an explosive transition matrix, which is not a</span>
+    <span class="c1"># distribution</span>
+    <span class="n">modulus</span> <span class="o">=</span> <span class="n">_explosive_stationary_modulus</span><span class="p">(</span>
+        <span class="n">initialization</span><span class="p">,</span> <span class="n">initial_state_cov</span><span class="p">,</span> <span class="n">transition</span>
+    <span class="p">)</span>
+    <span class="k">if</span> <span class="n">modulus</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">_StationaryInitializationError</span><span class="p">(</span>
+            <span class="n">_EXPLOSIVE_MESSAGE</span><span class="o">.</span><span class="n">format</span><span class="p">(</span><span class="n">modulus</span><span class="o">=</span><span class="n">modulus</span><span class="p">)</span>
+        <span class="p">)</span>
 
 
 <span class="k">class</span><span class="w"> </span><span class="nc">OptionWrapper</span><span class="p">:</span>
@@ -1706,14 +1767,38 @@
 <span class="sd">        ``numpy.linalg.LinAlgError`` that says that the transition matrix is</span>
 <span class="sd">        not stationary to numerical precision, and ``MLEModel.loglike``</span>
 <span class="sd">        returns ``-inf``. Use ``initialize_approximate_diffuse`` or</span>
-<span class="sd">        ``initialize_diffuse`` for such models. Explosive transition matrices</span>
-<span class="sd">        that are not close to a unit root are not detected.</span>
+<span class="sd">        ``initialize_diffuse`` for such models.</span>
+
+<span class="sd">        If the transition matrix is explosive, with an eigenvalue outside the</span>
+<span class="sd">        unit circle, for example if an AR(1) coefficient is 1.2, the equation</span>
+<span class="sd">        has a solution, but it is not a covariance matrix if it has a negative</span>
+<span class="sd">        eigenvalue. The Kalman filter starts from this solution all the same.</span>
+<span class="sd">        The loglikelihood of a period in which the variance of the forecast</span>
+<span class="sd">        error of an observation is not positive is NaN, so that the</span>
+<span class="sd">        loglikelihood of the filter output is NaN; if all variances are</span>
+<span class="sd">        positive, it is finite. ``MLEModel.loglike`` returns ``-inf``, as at a</span>
+<span class="sd">        unit root, so that a fit does not end at such parameters. A</span>
+<span class="sd">        simulation that draws the initial state from the initialization or</span>
+<span class="sd">        from the predicted state distribution computed from it (``simulate``</span>
+<span class="sd">        without ``initial_state``, or with</span>
+<span class="sd">        ``pretransformed_initial_state=False``) and the simulation smoother</span>
+<span class="sd">        raise a ``numpy.linalg.LinAlgError``. A simulation from a given initial</span>
+<span class="sd">        state (``initial_state`` with ``pretransformed_initial_state=True``,</span>
+<span class="sd">        the default) does not use the initial state covariance and runs.</span>
 
 <span class="sd">        .. versionchanged:: 0.16.0</span>
 
 <span class="sd">           A transition matrix with a unit root raises or gives ``-inf``</span>
 <span class="sd">           instead of being filtered with an initial state covariance that</span>
 <span class="sd">           has negative variances.</span>
+
+<span class="sd">           For an explosive transition matrix, the loglikelihood of the filter</span>
+<span class="sd">           output is NaN where a forecast error variance is not positive, and</span>
+<span class="sd">           ``MLEModel.loglike`` returns ``-inf``. The filter skipped such</span>
+<span class="sd">           observations, as those with a zero variance, which could give a</span>
+<span class="sd">           loglikelihood of exactly 0. Simulations that use the initial state</span>
+<span class="sd">           covariance raise instead of returning NaN or values drawn with a</span>
+<span class="sd">           matrix that is not a covariance matrix.</span>
 <span class="sd">        """</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">initialize</span><span class="p">(</span><span class="s2">"stationary"</span><span class="p">)</span></div>
 
@@ -1844,7 +1929,19 @@
                 <span class="k">raise</span> <span class="n">_StationaryInitializationError</span><span class="p">(</span>
                     <span class="s2">"The stationary initial state covariance has negative"</span>
                     <span class="sa">f</span><span class="s2">" variances. </span><span class="si">{</span><span class="n">_NOT_STATIONARY_MESSAGE</span><span class="si">}</span><span class="s2">"</span>
-                <span class="p">)</span></div>
+                <span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_check_explosive_stationary_initialization</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="c1"># Raises for the stationary initialization of an explosive transition</span>
+        <span class="c1"># matrix, whose Lyapunov solution is not a covariance matrix, after</span>
+        <span class="c1"># the state has been initialized. MLEModel.loglike turns this into</span>
+        <span class="c1"># -inf, as at a unit root; filtering does not raise.</span>
+        <span class="n">prefix</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">prefix</span>
+        <span class="n">_check_explosive_stationary</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">initialization</span><span class="p">,</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_statespaces</span><span class="p">[</span><span class="n">prefix</span><span class="p">]</span><span class="o">.</span><span class="n">initial_state_cov</span><span class="p">,</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_representations</span><span class="p">[</span><span class="n">prefix</span><span class="p">][</span><span class="s2">"transition"</span><span class="p">][</span><span class="o">...</span><span class="p">,</span> <span class="mi">0</span><span class="p">],</span>
+        <span class="p">)</span></div>
 
 
 

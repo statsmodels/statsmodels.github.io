@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tsa.statespace.simulation_smoother &#8212; statsmodels 0.16.0 (+4564)</title>
+    <title>statsmodels.tsa.statespace.simulation_smoother &#8212; statsmodels 0.16.0 (+4574)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+4564)" />
+  <meta name="docsearch:version" content="0.16.0 (+4574)" />
     <meta name="docbuild:last-update" content="Dec 11, 2026"/>
   
     
@@ -575,6 +575,7 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">.</span><span class="w"> </span><span class="kn">import</span> <span class="n">tools</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">.cfa_simulation_smoother</span><span class="w"> </span><span class="kn">import</span> <span class="n">CFASimulationSmoother</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">.kalman_smoother</span><span class="w"> </span><span class="kn">import</span> <span class="n">KalmanSmoother</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">.representation</span><span class="w"> </span><span class="kn">import</span> <span class="n">_check_explosive_stationary</span>
 
 <span class="n">SIMULATION_STATE</span> <span class="o">=</span> <span class="mh">0x01</span>
 <span class="n">SIMULATION_DISTURBANCE</span> <span class="o">=</span> <span class="mh">0x04</span>
@@ -1002,6 +1003,10 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">_simulated_measurement_disturbance</span> <span class="o">=</span> <span class="kc">None</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_simulated_state_disturbance</span> <span class="o">=</span> <span class="kc">None</span>
 
+        <span class="c1"># The initialization for which the check of the stationary</span>
+        <span class="c1"># initialization of an explosive transition matrix last passed</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_explosive_checked</span> <span class="o">=</span> <span class="kc">None</span>
+
     <span class="nd">@property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">simulation_output</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
         <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_simulation_smoother</span><span class="o">.</span><span class="n">simulation_output</span>
@@ -1314,9 +1319,40 @@
         <span class="k">else</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_simulation_smoother</span><span class="o">.</span><span class="n">draw_initial_state_variates</span><span class="p">(</span><span class="n">rng</span><span class="p">)</span>
 
+        <span class="c1"># The stationary initialization of an explosive transition matrix is</span>
+        <span class="c1"># not a distribution. Only a simulation that generates data from a</span>
+        <span class="c1"># given initial state, used as it is, does not use it.</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span>
+            <span class="n">initial_state_variates</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+            <span class="ow">and</span> <span class="n">pretransformed_initial_state_variates</span>
+            <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">simulation_output</span> <span class="o">==</span> <span class="mi">0</span>
+        <span class="p">):</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_check_explosive_stationary</span><span class="p">(</span><span class="n">prefix</span><span class="p">)</span>
+
         <span class="c1"># Perform simulation smoothing</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_simulation_smoother</span><span class="o">.</span><span class="n">simulate</span><span class="p">(</span><span class="n">simulation_output</span><span class="p">)</span></div>
-</div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_check_explosive_stationary</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">prefix</span><span class="p">):</span>
+        <span class="c1"># The check depends only on the blocks of states with stationary</span>
+        <span class="c1"># initialization, the initial state covariance and the first</span>
+        <span class="c1"># transition matrix. A check that passed is not repeated for the same</span>
+        <span class="c1"># ones, which the repetitions of MLEModel.simulate use.</span>
+        <span class="n">initialization</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">initialization</span>
+        <span class="n">initial_state_cov</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">_statespaces</span><span class="p">[</span><span class="n">prefix</span><span class="p">]</span><span class="o">.</span><span class="n">initial_state_cov</span>
+        <span class="p">)</span>
+        <span class="n">transition</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">_representations</span><span class="p">[</span><span class="n">prefix</span><span class="p">][</span><span class="s2">"transition"</span><span class="p">][</span><span class="o">...</span><span class="p">,</span> <span class="mi">0</span><span class="p">]</span>
+        <span class="n">key</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="p">[</span><span class="nb">tuple</span><span class="p">(</span><span class="n">index</span><span class="p">)</span> <span class="k">for</span> <span class="n">index</span> <span class="ow">in</span> <span class="n">initialization</span><span class="o">.</span><span class="n">_stationary_blocks</span><span class="p">()],</span>
+            <span class="n">initial_state_cov</span><span class="o">.</span><span class="n">tobytes</span><span class="p">(),</span>
+            <span class="n">transition</span><span class="o">.</span><span class="n">tobytes</span><span class="p">(),</span>
+        <span class="p">)</span>
+        <span class="k">if</span> <span class="n">key</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_explosive_checked</span><span class="p">:</span>
+            <span class="n">_check_explosive_stationary</span><span class="p">(</span>
+                <span class="n">initialization</span><span class="p">,</span> <span class="n">initial_state_cov</span><span class="p">,</span> <span class="n">transition</span>
+            <span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_explosive_checked</span> <span class="o">=</span> <span class="n">key</span></div>
 
 </pre></div>
 

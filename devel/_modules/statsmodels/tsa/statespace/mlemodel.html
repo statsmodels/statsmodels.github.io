@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tsa.statespace.mlemodel &#8212; statsmodels 0.16.0 (+4564)</title>
+    <title>statsmodels.tsa.statespace.mlemodel &#8212; statsmodels 0.16.0 (+4574)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+4564)" />
+  <meta name="docsearch:version" content="0.16.0 (+4574)" />
     <meta name="docbuild:last-update" content="Dec 11, 2026"/>
   
     
@@ -607,6 +607,7 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">.kalman_filter</span><span class="w"> </span><span class="kn">import</span> <span class="n">INVERT_UNIVARIATE</span><span class="p">,</span> <span class="n">MEMORY_CONSERVE</span><span class="p">,</span> <span class="n">SOLVE_LU</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">.kalman_smoother</span><span class="w"> </span><span class="kn">import</span> <span class="n">SmootherResults</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">.news</span><span class="w"> </span><span class="kn">import</span> <span class="n">NewsResults</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">.representation</span><span class="w"> </span><span class="kn">import</span> <span class="n">_check_explosive_stationary</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">.simulation_smoother</span><span class="w"> </span><span class="kn">import</span> <span class="n">SimulationSmoother</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">.tools</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">_COV_NOT_PSD_MESSAGE</span><span class="p">,</span>
@@ -1777,7 +1778,25 @@
 
 <span class="sd">        The loglikelihood is -inf if the states are initialized as stationary</span>
 <span class="sd">        and the transition matrix has a unit root, so that the stationary</span>
-<span class="sd">        covariance of the initial state does not exist.</span>
+<span class="sd">        covariance of the initial state does not exist. It is -inf as well if</span>
+<span class="sd">        the transition matrix is explosive and the initial state covariance,</span>
+<span class="sd">        the solution of the discrete Lyapunov equation, is not a covariance</span>
+<span class="sd">        matrix (it has a negative eigenvalue), so that a fit does not end at</span>
+<span class="sd">        such parameters. The loglikelihood of the filter output (``llf`` of</span>
+<span class="sd">        ``filter`` and ``smooth``) and ``loglikeobs`` are computed from the</span>
+<span class="sd">        solution in that case: they are finite if every forecast error</span>
+<span class="sd">        variance is positive, and NaN in the periods in which one is not (see</span>
+<span class="sd">        the Notes of ``Representation.initialize_stationary``). With</span>
+<span class="sd">        ``complex_step=True``, -inf is returned as a real number, so that its</span>
+<span class="sd">        complex-step derivatives are zero.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           The loglikelihood is -inf for an explosive transition matrix with</span>
+<span class="sd">           the stationary initialization whose Lyapunov solution is not a</span>
+<span class="sd">           covariance matrix. It was computed from the solution without the</span>
+<span class="sd">           observations with a forecast error variance that is not positive,</span>
+<span class="sd">           which could give exactly 0, and fits could end at such parameters.</span>
 
 <span class="sd">        References</span>
 <span class="sd">        ----------</span>
@@ -1804,6 +1823,13 @@
 
         <span class="k">try</span><span class="p">:</span>
             <span class="n">loglike</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">loglike</span><span class="p">(</span><span class="n">complex_step</span><span class="o">=</span><span class="n">complex_step</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+            <span class="c1"># The stationary covariance of the initial state does not exist</span>
+            <span class="c1"># for an explosive transition matrix either, which an optimizer</span>
+            <span class="c1"># can reach in models that use the stationary initialization</span>
+            <span class="c1"># without enforcing stationarity. The filter computes a</span>
+            <span class="c1"># loglikelihood from the Lyapunov solution, but it must not be</span>
+            <span class="c1"># maximized there.</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">_check_explosive_stationary_initialization</span><span class="p">()</span>
         <span class="k">except</span> <span class="n">_StationaryInitializationError</span><span class="p">:</span>
             <span class="c1"># The transition matrix has a unit root, which can happen at the</span>
             <span class="c1"># boundary of the stationary region, for example in the line</span>
@@ -5393,6 +5419,14 @@
 
         <span class="c1"># Setup the initial state</span>
         <span class="k">if</span> <span class="n">initial_state</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="c1"># The predicted state distribution is computed from the initial</span>
+            <span class="c1"># one, which does not exist for the stationary initialization of an</span>
+            <span class="c1"># explosive transition matrix</span>
+            <span class="n">_check_explosive_stationary</span><span class="p">(</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">filter_results</span><span class="o">.</span><span class="n">initialization</span><span class="p">,</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">filter_results</span><span class="o">.</span><span class="n">initial_state_cov</span><span class="p">,</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">filter_results</span><span class="o">.</span><span class="n">transition</span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="mi">0</span><span class="p">],</span>
+            <span class="p">)</span>
             <span class="n">initial_state_moments</span> <span class="o">=</span> <span class="p">(</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">predicted_state</span><span class="p">[:,</span> <span class="n">iloc</span><span class="p">],</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">predicted_state_cov</span><span class="p">[:,</span> <span class="p">:,</span> <span class="n">iloc</span><span class="p">],</span>

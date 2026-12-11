@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tsa.statespace.kalman_filter &#8212; statsmodels 0.16.0 (+4564)</title>
+    <title>statsmodels.tsa.statespace.kalman_filter &#8212; statsmodels 0.16.0 (+4574)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+4564)" />
+  <meta name="docsearch:version" content="0.16.0 (+4574)" />
     <meta name="docbuild:last-update" content="Dec 11, 2026"/>
   
     
@@ -577,7 +577,12 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">is_bool_like</span><span class="p">,</span> <span class="n">is_int_like</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">.</span><span class="w"> </span><span class="kn">import</span> <span class="n">tools</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">.representation</span><span class="w"> </span><span class="kn">import</span> <span class="n">FrozenRepresentation</span><span class="p">,</span> <span class="n">OptionWrapper</span><span class="p">,</span> <span class="n">Representation</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">.representation</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">FrozenRepresentation</span><span class="p">,</span>
+    <span class="n">OptionWrapper</span><span class="p">,</span>
+    <span class="n">Representation</span><span class="p">,</span>
+    <span class="n">_explosive_stationary_modulus</span><span class="p">,</span>
+<span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">.tools</span><span class="w"> </span><span class="kn">import</span> <span class="n">reorder_missing_matrix</span><span class="p">,</span> <span class="n">reorder_missing_vector</span>
 
 <span class="c1"># Define constants</span>
@@ -621,6 +626,53 @@
 
 <span class="n">TIMING_INIT_PREDICTED</span> <span class="o">=</span> <span class="mi">0</span>
 <span class="n">TIMING_INIT_FILTERED</span> <span class="o">=</span> <span class="mi">1</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_explosive_with_skipped</span><span class="p">(</span><span class="n">kfilter</span><span class="p">,</span> <span class="n">initialization</span><span class="p">):</span>
+    <span class="c1"># Whether the filter skipped an observation and the states with stationary</span>
+    <span class="c1"># initialization are explosive. The (univariate) filter skips an</span>
+    <span class="c1"># observation whose forecast error variance is not positive, as one with a</span>
+    <span class="c1"># zero variance, and counts it after the exact diffuse periods. Only the</span>
+    <span class="c1"># count is checked first, since this runs after every filter: an</span>
+    <span class="c1"># observation that is skipped only in the exact diffuse periods is not</span>
+    <span class="c1"># detected.</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">kfilter</span><span class="o">.</span><span class="n">nobs_kendog_univariate_singular</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">False</span>
+    <span class="n">model</span> <span class="o">=</span> <span class="n">kfilter</span><span class="o">.</span><span class="n">model</span>
+    <span class="n">modulus</span> <span class="o">=</span> <span class="n">_explosive_stationary_modulus</span><span class="p">(</span>
+        <span class="n">initialization</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">initial_state_cov</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">transition</span><span class="p">)[</span><span class="o">...</span><span class="p">,</span> <span class="mi">0</span><span class="p">]</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="n">modulus</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_nonpositive_variance_periods</span><span class="p">(</span><span class="n">kfilter</span><span class="p">,</span> <span class="n">initialization</span><span class="p">):</span>
+    <span class="c1"># The periods in which the forecast error variance of an observation is</span>
+    <span class="c1"># not positive, if the states with stationary initialization are explosive</span>
+    <span class="c1"># (see Representation.initialize_stationary), and None otherwise. The</span>
+    <span class="c1"># loglikelihood of these periods is NaN: a negative variance comes from an</span>
+    <span class="c1"># initial state covariance that is not a covariance matrix, and skipping</span>
+    <span class="c1"># the observation, which is right for a zero variance, gave a meaningless</span>
+    <span class="c1"># loglikelihood, often exactly 0.</span>
+    <span class="k">if</span> <span class="n">kfilter</span><span class="o">.</span><span class="n">conserve_memory</span> <span class="o">&amp;</span> <span class="n">MEMORY_NO_FORECAST_COV</span><span class="p">:</span>
+        <span class="c1"># KalmanFilter._filter stores the forecast error covariances if they</span>
+        <span class="c1"># are needed here</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">_explosive_with_skipped</span><span class="p">(</span><span class="n">kfilter</span><span class="p">,</span> <span class="n">initialization</span><span class="p">):</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="n">model</span> <span class="o">=</span> <span class="n">kfilter</span><span class="o">.</span><span class="n">model</span>
+    <span class="c1"># The univariate filter stores a negative variance as 0</span>
+    <span class="n">variances</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diagonal</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">kfilter</span><span class="o">.</span><span class="n">forecast_error_cov</span><span class="p">))</span><span class="o">.</span><span class="n">real</span>
+    <span class="c1"># The observed elements of each period come first; with more observed</span>
+    <span class="c1"># elements than states, the collapsed filter stores one for each state</span>
+    <span class="n">nobserved</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">k_endog</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">nmissing</span><span class="p">)</span>
+    <span class="n">observed</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">variances</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span> <span class="o">&lt;</span> <span class="n">nobserved</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span>
+    <span class="n">nonpositive</span> <span class="o">=</span> <span class="n">observed</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">variances</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">)</span>
+    <span class="c1"># In the diffuse periods, the loglikelihood of an observation with a</span>
+    <span class="c1"># positive diffuse forecast error variance does not use the other variance</span>
+    <span class="n">d</span> <span class="o">=</span> <span class="n">kfilter</span><span class="o">.</span><span class="n">nobs_diffuse</span>
+    <span class="n">diffuse</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diagonal</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">kfilter</span><span class="o">.</span><span class="n">forecast_error_diffuse_cov</span><span class="p">))</span><span class="o">.</span><span class="n">real</span>
+    <span class="n">nonpositive</span><span class="p">[:</span><span class="n">d</span><span class="p">]</span> <span class="o">&amp;=</span> <span class="n">diffuse</span><span class="p">[:</span><span class="n">d</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="n">kfilter</span><span class="o">.</span><span class="n">tolerance_diffuse</span>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">nonpositive</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
 
 
 <div class="viewcode-block" id="KalmanFilter">
@@ -1458,6 +1510,17 @@
         <span class="c1"># Run the filter</span>
         <span class="n">kfilter</span><span class="p">()</span>
 
+        <span class="c1"># For the stationary initialization of an explosive transition matrix</span>
+        <span class="c1"># the loglikelihood needs the forecast error variances (see</span>
+        <span class="c1"># _nonpositive_variance_periods), so filter again storing them</span>
+        <span class="k">if</span> <span class="n">kfilter</span><span class="o">.</span><span class="n">conserve_memory</span> <span class="o">&amp;</span> <span class="n">MEMORY_NO_FORECAST_COV</span> <span class="ow">and</span> <span class="p">(</span>
+            <span class="n">_explosive_with_skipped</span><span class="p">(</span><span class="n">kfilter</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">initialization</span><span class="p">)</span>
+        <span class="p">):</span>
+            <span class="n">kfilter</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_filter</span><span class="p">(</span>
+                <span class="n">filter_method</span><span class="p">,</span> <span class="n">inversion_method</span><span class="p">,</span> <span class="n">stability_method</span><span class="p">,</span>
+                <span class="n">kfilter</span><span class="o">.</span><span class="n">conserve_memory</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">MEMORY_NO_FORECAST_COV</span><span class="p">,</span>
+                <span class="n">filter_timing</span><span class="p">,</span> <span class="n">tolerance</span><span class="p">,</span> <span class="n">loglikelihood_burn</span><span class="p">,</span> <span class="n">complex_step</span><span class="p">)</span>
+
         <span class="k">return</span> <span class="n">kfilter</span>
 
 <div class="viewcode-block" id="KalmanFilter.filter">
@@ -1613,6 +1676,13 @@
                     <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">kfilter</span><span class="o">.</span><span class="n">scale</span><span class="p">[</span><span class="n">loglikelihood_burn</span><span class="p">:])</span> <span class="o">/</span> <span class="n">scale</span><span class="p">)</span>
             <span class="k">else</span><span class="p">:</span>
                 <span class="n">loglike</span> <span class="o">-=</span> <span class="mf">0.5</span> <span class="o">*</span> <span class="n">nobs_k_endog</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">scale</span><span class="p">))</span>
+
+        <span class="c1"># NaN if a forecast error variance after the burn-in is not positive,</span>
+        <span class="c1"># for the stationary initialization of an explosive transition matrix</span>
+        <span class="c1"># (multiplying keeps both parts of a complex step NaN)</span>
+        <span class="n">nonpositive</span> <span class="o">=</span> <span class="n">_nonpositive_variance_periods</span><span class="p">(</span><span class="n">kfilter</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">initialization</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">nonpositive</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">nonpositive</span><span class="p">[</span><span class="n">loglikelihood_burn</span><span class="p">:]):</span>
+            <span class="n">loglike</span> <span class="o">=</span> <span class="n">loglike</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
         <span class="k">return</span> <span class="n">loglike</span></div>
 
 
@@ -1688,6 +1758,13 @@
             <span class="n">llf_obs</span> <span class="o">+=</span> <span class="o">-</span><span class="mf">0.5</span> <span class="o">*</span> <span class="p">(</span>
                 <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">k_endog</span> <span class="o">-</span> <span class="n">nmissing</span> <span class="o">-</span> <span class="n">nsingular</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">scale</span><span class="p">)</span> <span class="o">+</span>
                 <span class="n">scale_obs</span> <span class="o">/</span> <span class="n">scale</span><span class="p">)</span>
+
+        <span class="c1"># NaN in the periods with a forecast error variance that is not</span>
+        <span class="c1"># positive, for the stationary initialization of an explosive</span>
+        <span class="c1"># transition matrix</span>
+        <span class="n">nonpositive</span> <span class="o">=</span> <span class="n">_nonpositive_variance_periods</span><span class="p">(</span><span class="n">kfilter</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">initialization</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">nonpositive</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">llf_obs</span><span class="p">[</span><span class="n">nonpositive</span><span class="p">]</span> <span class="o">*=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
 
         <span class="c1"># Set any burned observations to have zero likelihood</span>
         <span class="n">llf_obs</span><span class="p">[:</span><span class="n">loglikelihood_burn</span><span class="p">]</span> <span class="o">=</span> <span class="mi">0</span>
@@ -2260,6 +2337,16 @@
         <span class="c1"># Note: below we will set self.llf, and in the memory_no_likelihood</span>
         <span class="c1"># case we will replace self.llf_obs = None at that time.</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">llf_obs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">kalman_filter</span><span class="o">.</span><span class="n">loglikelihood</span><span class="p">,</span> <span class="n">copy</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="c1"># NaN in the periods with a forecast error variance that is not</span>
+        <span class="c1"># positive, for the stationary initialization of an explosive</span>
+        <span class="c1"># transition matrix (the sum after the burn-in if only that is stored)</span>
+        <span class="n">nonpositive</span> <span class="o">=</span> <span class="n">_nonpositive_variance_periods</span><span class="p">(</span>
+            <span class="n">kalman_filter</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">initialization</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">nonpositive</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">memory_no_likelihood</span><span class="p">:</span>
+                <span class="n">nonpositive</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span>
+                    <span class="n">nonpositive</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">loglikelihood_burn</span><span class="p">:],</span> <span class="n">keepdims</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">llf_obs</span><span class="p">[</span><span class="n">nonpositive</span><span class="p">]</span> <span class="o">*=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
 
         <span class="c1"># Diffuse objects</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">nobs_diffuse</span> <span class="o">=</span> <span class="n">kalman_filter</span><span class="o">.</span><span class="n">nobs_diffuse</span>
