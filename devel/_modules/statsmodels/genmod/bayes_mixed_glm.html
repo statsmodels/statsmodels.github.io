@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.genmod.bayes_mixed_glm &#8212; statsmodels 0.16.0 (+5056)</title>
+    <title>statsmodels.genmod.bayes_mixed_glm &#8212; statsmodels 0.16.0 (+5062)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+5056)" />
+  <meta name="docsearch:version" content="0.16.0 (+5062)" />
     <meta name="docbuild:last-update" content="Dec 12, 2026"/>
   
     
@@ -666,9 +666,18 @@
 <span class="s2">        array will be converted to sparse internally.</span>
 <span class="s2">    ident : array_like of int</span>
 <span class="s2">        Array of integer labels showing which random terms (columns</span>
-<span class="s2">        of `exog_vc`) have a common variance.  The variance parameters</span>
-<span class="s2">        are indexed by the labels, so the labels of k variance components</span>
-<span class="s2">        should be 0, 1, ..., k - 1.</span>
+<span class="s2">        of `exog_vc`) have a common variance.  The variance components</span>
+<span class="s2">        are the distinct labels in sorted order: the model relabels them</span>
+<span class="s2">        0, 1, ..., k - 1 (its `ident` attribute), and the variance</span>
+<span class="s2">        parameters and `vcp_names` follow this order.</span>
+
+<span class="s2">        .. versionchanged:: 0.16.0</span>
+
+<span class="s2">           Labels other than 0, 1, ..., k - 1, such as 1-based labels or</span>
+<span class="s2">           labels with gaps, are relabelled.  Before, every integer from</span>
+<span class="s2">           0 to the largest label had a variance parameter, also those</span>
+<span class="s2">           that no random effect used, and `summary` raised for custom</span>
+<span class="s2">           `vcp_names`.</span>
 <span class="s2">    vcp_p : float, optional</span>
 <span class="s2">        Prior standard deviation for variance component parameters</span>
 <span class="s2">        (the prior standard deviation of log(s) is vcp_p, where s is</span>
@@ -838,6 +847,10 @@
         <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">issubdtype</span><span class="p">(</span><span class="n">ident</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">):</span>
             <span class="n">msg</span> <span class="o">=</span> <span class="s2">"ident must have an integer dtype"</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="n">msg</span><span class="p">)</span>
+
+        <span class="c1"># The variance components are the distinct labels in sorted order:</span>
+        <span class="c1"># relabel them 0, 1, ..., k_vcp - 1</span>
+        <span class="n">ident</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="n">ident</span><span class="p">,</span> <span class="n">return_inverse</span><span class="o">=</span><span class="kc">True</span><span class="p">)[</span><span class="mi">1</span><span class="p">]</span>
 
         <span class="c1"># Get the fixed effects parameter names</span>
         <span class="k">if</span> <span class="n">fep_names</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
@@ -1429,6 +1442,34 @@
         <span class="n">fep_mean_grad</span> <span class="o">+=</span> <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">)</span>
         <span class="n">vc_mean_grad</span> <span class="o">+=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog_vc</span><span class="o">.</span><span class="n">transpose</span><span class="p">()</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">)</span>
 
+        <span class="n">grads</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="n">fep_mean_grad</span><span class="p">,</span>
+            <span class="n">fep_sd_grad</span><span class="p">,</span>
+            <span class="n">vcp_mean_grad</span><span class="p">,</span>
+            <span class="n">vcp_sd_grad</span><span class="p">,</span>
+            <span class="n">vc_mean_grad</span><span class="p">,</span>
+            <span class="n">vc_sd_grad</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_vb_elbo_grad_finish</span><span class="p">(</span>
+            <span class="n">grads</span><span class="p">,</span> <span class="n">fep_mean</span><span class="p">,</span> <span class="n">vcp_mean</span><span class="p">,</span> <span class="n">vc_mean</span><span class="p">,</span> <span class="n">fep_sd</span><span class="p">,</span> <span class="n">vcp_sd</span><span class="p">,</span> <span class="n">vc_sd</span>
+        <span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_vb_elbo_grad_finish</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">grads</span><span class="p">,</span> <span class="n">fep_mean</span><span class="p">,</span> <span class="n">vcp_mean</span><span class="p">,</span> <span class="n">vc_mean</span><span class="p">,</span> <span class="n">fep_sd</span><span class="p">,</span> <span class="n">vcp_sd</span><span class="p">,</span> <span class="n">vc_sd</span>
+    <span class="p">):</span>
+        <span class="c1"># Add the gradients of the prior terms and of the entropy to the</span>
+        <span class="c1"># gradients of the expected log-likelihood, `grads`, with respect to</span>
+        <span class="c1"># fep_mean, fep_sd, vcp_mean, vcp_sd, vc_mean and vc_sd.  Returns the</span>
+        <span class="c1"># gradients with respect to the means and to the standard deviations.</span>
+        <span class="p">(</span>
+            <span class="n">fep_mean_grad</span><span class="p">,</span>
+            <span class="n">fep_sd_grad</span><span class="p">,</span>
+            <span class="n">vcp_mean_grad</span><span class="p">,</span>
+            <span class="n">vcp_sd_grad</span><span class="p">,</span>
+            <span class="n">vc_mean_grad</span><span class="p">,</span>
+            <span class="n">vc_sd_grad</span><span class="p">,</span>
+        <span class="p">)</span> <span class="o">=</span> <span class="n">grads</span>
+
         <span class="p">(</span>
             <span class="n">fep_mean_grad_i</span><span class="p">,</span>
             <span class="n">fep_sd_grad_i</span><span class="p">,</span>
@@ -1523,6 +1564,12 @@
 <span class="sd">            E* log p(y, fe, vcp, vc) - E* log q</span>
 
 <span class="sd">        where E* is expectation with respect to the product of qj.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           ``PoissonBayesMixedGLM`` computes the expected log-likelihood</span>
+<span class="sd">           in the ELBO in closed form instead of with a 10-point</span>
+<span class="sd">           quadrature rule, so its results change slightly.</span>
 
 <span class="sd">        References</span>
 <span class="sd">        ----------</span>
@@ -1819,7 +1866,9 @@
 <span class="sd">            If None, results for all random effects are returned.</span>
 <span class="sd">            Otherwise, results for the random effects of one variance</span>
 <span class="sd">            component are returned.  An int refers to an element of the</span>
-<span class="sd">            `ident` vector, or to a position in the `vc_formulas` dict.</span>
+<span class="sd">            model's `ident` attribute (the labels of `ident` relabelled</span>
+<span class="sd">            0, 1, ..., k - 1 in sorted order), or to a position in the</span>
+<span class="sd">            `vc_formulas` dict.</span>
 <span class="sd">            A str is the name of the variance component, an element of</span>
 <span class="sd">            `vcp_names` (a key of `vc_formulas`).</span>
 
@@ -2269,18 +2318,30 @@
 <span class="sd">        -------</span>
 <span class="sd">        float</span>
 <span class="sd">            The evidence lower bound value.</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        The expected log-likelihood is computed in closed form: for a</span>
+<span class="sd">        linear predictor lp with a normal distribution with mean m and</span>
+<span class="sd">        variance v, E exp(lp) = exp(m + v / 2).</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           Computed in closed form.  Before, the expectation used a</span>
+<span class="sd">           10-point Gauss-Legendre rule, with a relative error of about</span>
+<span class="sd">           1e-3.</span>
 <span class="sd">        """</span>
 
         <span class="n">fep_mean</span><span class="p">,</span> <span class="n">vcp_mean</span><span class="p">,</span> <span class="n">vc_mean</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_unpack</span><span class="p">(</span><span class="n">vb_mean</span><span class="p">)</span>
         <span class="n">fep_sd</span><span class="p">,</span> <span class="n">vcp_sd</span><span class="p">,</span> <span class="n">vc_sd</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_unpack</span><span class="p">(</span><span class="n">vb_sd</span><span class="p">)</span>
         <span class="n">tm</span><span class="p">,</span> <span class="n">tv</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lp_stats</span><span class="p">(</span><span class="n">fep_mean</span><span class="p">,</span> <span class="n">fep_sd</span><span class="p">,</span> <span class="n">vc_mean</span><span class="p">,</span> <span class="n">vc_sd</span><span class="p">)</span>
 
-        <span class="k">def</span><span class="w"> </span><span class="nf">h</span><span class="p">(</span><span class="n">z</span><span class="p">):</span>
-            <span class="k">return</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">tm</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">tv</span><span class="p">)</span> <span class="o">*</span> <span class="n">z</span><span class="p">)</span>
+        <span class="c1"># E[y * lp - exp(lp)] for the linear predictor lp ~ N(tm, tv)</span>
+        <span class="n">iv</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span> <span class="o">*</span> <span class="n">tm</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">tm</span> <span class="o">+</span> <span class="n">tv</span> <span class="o">/</span> <span class="mi">2</span><span class="p">))</span>
+        <span class="n">iv</span> <span class="o">+=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_elbo_common</span><span class="p">(</span><span class="n">fep_mean</span><span class="p">,</span> <span class="n">fep_sd</span><span class="p">,</span> <span class="n">vcp_mean</span><span class="p">,</span> <span class="n">vcp_sd</span><span class="p">,</span> <span class="n">vc_mean</span><span class="p">,</span> <span class="n">vc_sd</span><span class="p">)</span>
 
-        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">vb_elbo_base</span><span class="p">(</span>
-            <span class="n">h</span><span class="p">,</span> <span class="n">tm</span><span class="p">,</span> <span class="n">fep_mean</span><span class="p">,</span> <span class="n">vcp_mean</span><span class="p">,</span> <span class="n">vc_mean</span><span class="p">,</span> <span class="n">fep_sd</span><span class="p">,</span> <span class="n">vcp_sd</span><span class="p">,</span> <span class="n">vc_sd</span>
-        <span class="p">)</span></div>
+        <span class="c1"># The entropy of the variational distribution, without its constant</span>
+        <span class="k">return</span> <span class="n">iv</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">vb_sd</span><span class="p">))</span></div>
 
 
 <div class="viewcode-block" id="PoissonBayesMixedGLM.vb_elbo_grad">
@@ -2305,18 +2366,37 @@
 <span class="sd">            The gradient of the ELBO with respect to `vb_mean`.</span>
 <span class="sd">        sd_grad : ndarray</span>
 <span class="sd">            The gradient of the ELBO with respect to `vb_sd`.</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           The gradient of the closed-form ELBO, see `vb_elbo`.  Before,</span>
+<span class="sd">           the gradient of the ELBO computed with a 10-point</span>
+<span class="sd">           Gauss-Legendre rule.</span>
 <span class="sd">        """</span>
 
         <span class="n">fep_mean</span><span class="p">,</span> <span class="n">vcp_mean</span><span class="p">,</span> <span class="n">vc_mean</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_unpack</span><span class="p">(</span><span class="n">vb_mean</span><span class="p">)</span>
         <span class="n">fep_sd</span><span class="p">,</span> <span class="n">vcp_sd</span><span class="p">,</span> <span class="n">vc_sd</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_unpack</span><span class="p">(</span><span class="n">vb_sd</span><span class="p">)</span>
         <span class="n">tm</span><span class="p">,</span> <span class="n">tv</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lp_stats</span><span class="p">(</span><span class="n">fep_mean</span><span class="p">,</span> <span class="n">fep_sd</span><span class="p">,</span> <span class="n">vc_mean</span><span class="p">,</span> <span class="n">vc_sd</span><span class="p">)</span>
 
-        <span class="k">def</span><span class="w"> </span><span class="nf">h</span><span class="p">(</span><span class="n">z</span><span class="p">):</span>
-            <span class="n">y</span> <span class="o">=</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">tm</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">tv</span><span class="p">)</span> <span class="o">*</span> <span class="n">z</span><span class="p">)</span>
-            <span class="k">return</span> <span class="n">y</span>
-
-        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">vb_elbo_grad_base</span><span class="p">(</span>
-            <span class="n">h</span><span class="p">,</span> <span class="n">tm</span><span class="p">,</span> <span class="n">tv</span><span class="p">,</span> <span class="n">fep_mean</span><span class="p">,</span> <span class="n">vcp_mean</span><span class="p">,</span> <span class="n">vc_mean</span><span class="p">,</span> <span class="n">fep_sd</span><span class="p">,</span> <span class="n">vcp_sd</span><span class="p">,</span> <span class="n">vc_sd</span>
+        <span class="c1"># The derivatives of E[y * lp - exp(lp)] = y * tm - exp(tm + tv / 2)</span>
+        <span class="c1"># with respect to tm and tv.  tm is linear in the means, and tv in the</span>
+        <span class="c1"># variances, of the fixed and random effects; the variance</span>
+        <span class="c1"># parameters do not enter.</span>
+        <span class="n">ex</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">tm</span> <span class="o">+</span> <span class="n">tv</span> <span class="o">/</span> <span class="mi">2</span><span class="p">)</span>
+        <span class="n">d_tm</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span> <span class="o">-</span> <span class="n">ex</span>
+        <span class="n">d_tv</span> <span class="o">=</span> <span class="o">-</span><span class="n">ex</span> <span class="o">/</span> <span class="mi">2</span>
+        <span class="n">grads</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">d_tm</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">),</span>
+            <span class="mi">2</span> <span class="o">*</span> <span class="n">fep_sd</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">d_tv</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="o">**</span><span class="mi">2</span><span class="p">),</span>
+            <span class="mf">0.0</span><span class="p">,</span>
+            <span class="mf">0.0</span><span class="p">,</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">exog_vc</span><span class="o">.</span><span class="n">transpose</span><span class="p">()</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">d_tm</span><span class="p">),</span>
+            <span class="mi">2</span> <span class="o">*</span> <span class="n">vc_sd</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog_vc2</span><span class="o">.</span><span class="n">transpose</span><span class="p">()</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">d_tv</span><span class="p">),</span>
+        <span class="p">)</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_vb_elbo_grad_finish</span><span class="p">(</span>
+            <span class="n">grads</span><span class="p">,</span> <span class="n">fep_mean</span><span class="p">,</span> <span class="n">vcp_mean</span><span class="p">,</span> <span class="n">vc_mean</span><span class="p">,</span> <span class="n">fep_sd</span><span class="p">,</span> <span class="n">vcp_sd</span><span class="p">,</span> <span class="n">vc_sd</span>
         <span class="p">)</span></div>
 </div>
 
