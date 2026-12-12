@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.gam.generalized_additive_model &#8212; statsmodels 0.16.0 (+5154)</title>
+    <title>statsmodels.gam.generalized_additive_model &#8212; statsmodels 0.16.0 (+5161)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+5154)" />
+  <meta name="docsearch:version" content="0.16.0 (+5161)" />
     <meta name="docbuild:last-update" content="Dec 12, 2026"/>
   
     
@@ -570,6 +570,7 @@
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">collections.abc</span><span class="w"> </span><span class="kn">import</span> <span class="n">Iterable</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">copy</span>  <span class="c1"># check if needed when dropping python 2.7</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
@@ -598,6 +599,7 @@
 <span class="c1"># import statsmodels.regression._tools as reg_tools  # TODO: use this for pirls</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.sm_exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">PerfectSeparationError</span><span class="p">,</span>
+    <span class="n">SpecificationWarning</span><span class="p">,</span>
     <span class="n">ValueWarning</span><span class="p">,</span>
 <span class="p">)</span>
 
@@ -1111,7 +1113,7 @@
 
 <div class="viewcode-block" id="GLMGamResults.get_hat_matrix_diag">
 <a class="viewcode-back" href="../../../generated/statsmodels.gam.generalized_additive_model.GLMGamResults.get_hat_matrix_diag.html#statsmodels.gam.generalized_additive_model.GLMGamResults.get_hat_matrix_diag">[docs]</a>
-    <span class="k">def</span><span class="w"> </span><span class="nf">get_hat_matrix_diag</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">observed</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">_axis</span><span class="o">=</span><span class="mi">1</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">get_hat_matrix_diag</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">observed</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">_axis</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">_warn</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Compute the diagonal of the hat matrix</span>
 
@@ -1124,11 +1126,26 @@
 <span class="sd">            This is only relevant for models that implement both observed</span>
 <span class="sd">            and expected Hessian, which is currently only GLM. Other</span>
 <span class="sd">            models only use the observed Hessian.</span>
+
+<span class="sd">            .. versionchanged:: 0.16.0</span>
+
+<span class="sd">               Weights of the observed hessian that are zero up to rounding</span>
+<span class="sd">               are set to zero. If some weights are negative, which some</span>
+<span class="sd">               non-canonical links, for example the log link of the</span>
+<span class="sd">               Gaussian family, give for observations far from the mean, the</span>
+<span class="sd">               expected hessian is used with a ``SpecificationWarning``, as</span>
+<span class="sd">               in ``GLMResults.get_hat_matrix_diag``. This also applies to</span>
+<span class="sd">               ``edf``, which is computed when the model is fit, and to</span>
+<span class="sd">               ``hat_matrix_diag``, for which ``GLMGam.fit`` issues the</span>
+<span class="sd">               warning once. Before, these were nan.</span>
 <span class="sd">        _axis : int, optional</span>
 <span class="sd">            This is mainly for internal use. By default it returns the usual</span>
 <span class="sd">            diagonal of the hat matrix. If _axis is zero, then the result</span>
 <span class="sd">            corresponds to the effective degrees of freedom, ``edf`` for each</span>
 <span class="sd">            column of exog.</span>
+<span class="sd">        _warn : bool, optional</span>
+<span class="sd">            This is for internal use. If false, then no warning is issued</span>
+<span class="sd">            when the expected hessian replaces the observed hessian.</span>
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
@@ -1136,9 +1153,7 @@
 <span class="sd">            The diagonal of the hat matrix computed from the observed</span>
 <span class="sd">            or expected hessian.</span>
 <span class="sd">        """</span>
-        <span class="n">weights</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">hessian_factor</span><span class="p">(</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">params</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">scale</span><span class="p">,</span> <span class="n">observed</span><span class="o">=</span><span class="n">observed</span>
-        <span class="p">)</span>
+        <span class="n">weights</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_hat_weights</span><span class="p">(</span><span class="n">observed</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">scale</span><span class="p">,</span> <span class="n">warn</span><span class="o">=</span><span class="n">_warn</span><span class="p">)</span>
         <span class="n">wexog</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">weights</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">exog</span>
 
         <span class="c1"># we can use inverse hessian directly instead of computing it from</span>
@@ -1153,11 +1168,12 @@
         <span class="k">return</span> <span class="n">hd</span></div>
 
 
+    <span class="c1"># GLMGam.fit warns if the expected information replaces the observed one</span>
 <div class="viewcode-block" id="GLMGamResults.edf">
 <a class="viewcode-back" href="../../../generated/statsmodels.gam.generalized_additive_model.GLMGamResults.edf.html#statsmodels.gam.generalized_additive_model.GLMGamResults.edf">[docs]</a>
     <span class="nd">@cache_readonly</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">edf</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_hat_matrix_diag</span><span class="p">(</span><span class="n">_axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span></div>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_hat_matrix_diag</span><span class="p">(</span><span class="n">_axis</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">_warn</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span></div>
 
 
 <div class="viewcode-block" id="GLMGamResults.hat_matrix_trace">
@@ -1171,7 +1187,7 @@
 <a class="viewcode-back" href="../../../generated/statsmodels.gam.generalized_additive_model.GLMGamResults.hat_matrix_diag.html#statsmodels.gam.generalized_additive_model.GLMGamResults.hat_matrix_diag">[docs]</a>
     <span class="nd">@cache_readonly</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">hat_matrix_diag</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_hat_matrix_diag</span><span class="p">(</span><span class="n">observed</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span></div>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_hat_matrix_diag</span><span class="p">(</span><span class="n">observed</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">_warn</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span></div>
 
 
 <div class="viewcode-block" id="GLMGamResults.gcv">
@@ -1456,6 +1472,15 @@
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
 <span class="sd">        res : instance of wrapped GLMGamResults</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           If some weights of the observed hessian are negative, then the</span>
+<span class="sd">           hat matrix and ``edf`` of the results use the expected hessian</span>
+<span class="sd">           and a ``SpecificationWarning`` is issued. Before, ``edf``,</span>
+<span class="sd">           ``df_model`` and ``scale`` were nan.</span>
 <span class="sd">        """</span>
         <span class="c1"># TODO: temporary hack to remove attribute</span>
         <span class="c1"># formula also might be attached which in inherited from_formula</span>
@@ -1507,6 +1532,18 @@
                 <span class="n">disp</span><span class="o">=</span><span class="n">disp</span><span class="p">,</span>
                 <span class="n">max_start_irls</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
                 <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
+            <span class="p">)</span>
+        <span class="c1"># edf, and with it df_model, df_resid and the scale estimate, does not</span>
+        <span class="c1"># warn when it uses the expected information, so warn once here</span>
+        <span class="k">if</span> <span class="n">res</span><span class="o">.</span><span class="n">_hat_weights</span><span class="p">(</span><span class="kc">True</span><span class="p">,</span> <span class="n">warn</span><span class="o">=</span><span class="kc">False</span><span class="p">)[</span><span class="mi">1</span><span class="p">]:</span>
+            <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+                <span class="s2">"Some weights of the observed information are negative, which "</span>
+                <span class="s2">"the link function gives for observations far from the mean. "</span>
+                <span class="s2">"The expected information is used instead for the hat matrix "</span>
+                <span class="s2">"and the effective degrees of freedom, edf, and so for "</span>
+                <span class="s2">"df_model, df_resid and the scale estimate."</span><span class="p">,</span>
+                <span class="n">SpecificationWarning</span><span class="p">,</span>
+                <span class="n">stacklevel</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
             <span class="p">)</span>
         <span class="k">return</span> <span class="n">res</span></div>
 
