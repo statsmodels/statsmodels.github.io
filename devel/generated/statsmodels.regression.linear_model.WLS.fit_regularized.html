@@ -9,7 +9,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   
-    <title>statsmodels.regression.linear_model.WLS.fit_regularized &#8212; statsmodels 0.16.0 (+5097)</title>
+    <title>statsmodels.regression.linear_model.WLS.fit_regularized &#8212; statsmodels 0.16.0 (+5103)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../_static/icons/site.webmanifest">
@@ -76,7 +76,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+5097)" />
+  <meta name="docsearch:version" content="0.16.0 (+5103)" />
     <meta name="docbuild:last-update" content="Dec 12, 2026"/>
   
     
@@ -730,7 +730,8 @@ refitted model is not regularized.</p>
 </dl>
 <p class="rubric">Notes</p>
 <p>The elastic net uses a combination of L1 and L2 penalties.
-The implementation closely follows the glmnet package in R.</p>
+The implementation closely follows the coordinate descent algorithm
+of <a class="reference internal" href="#rd33cbda84eb5-friedmanetal2008" id="id1">[FriedmanEtAl2008]</a>.</p>
 <p>The function that is minimized is:</p>
 <div class="math notranslate nohighlight">
 \[0.5*RSS/n + alpha*((1-L1\_wt)*|params|_2^2/2 + L1\_wt*|params|_1)\]</div>
@@ -742,32 +743,31 @@ exog data, and n is replaced by the sum of the weights (WLS) or by
 the sum of the inverse diagonal elements of <code class="docutils literal notranslate"><span class="pre">sigma</span></code> (GLS), so that
 an observation with weight 2 counts as two observations with weight 1.</p>
 <p>Every element of <code class="docutils literal notranslate"><span class="pre">params</span></code> is penalized, including the coefficient
-of the constant, and the columns of <code class="docutils literal notranslate"><span class="pre">exog</span></code> are used as they are. R’s
-<code class="docutils literal notranslate"><span class="pre">glmnet</span></code> does not penalize the intercept and standardizes the
-columns by default (<code class="docutils literal notranslate"><span class="pre">standardize=TRUE</span></code>). For OLS and a vector
-<code class="docutils literal notranslate"><span class="pre">alpha</span></code> the fit has the estimates of <code class="docutils literal notranslate"><span class="pre">glmnet</span></code>, where <code class="docutils literal notranslate"><span class="pre">alpha</span></code> is
-its <code class="docutils literal notranslate"><span class="pre">lambda</span></code> and <code class="docutils literal notranslate"><span class="pre">L1_wt</span></code> is its <code class="docutils literal notranslate"><span class="pre">alpha</span></code>:</p>
+of the constant, and the columns of <code class="docutils literal notranslate"><span class="pre">exog</span></code> are used as they are.
+Elastic net fits often leave the intercept unpenalized and
+standardize the columns. For OLS, a vector <code class="docutils literal notranslate"><span class="pre">alpha</span></code> gives the
+estimates of such a fit, with the same penalty weight <code class="docutils literal notranslate"><span class="pre">alpha</span></code> and
+share <code class="docutils literal notranslate"><span class="pre">L1_wt</span></code> of the L1 penalty:</p>
 <ul class="simple">
-<li><p>To leave the constant unpenalized, as <code class="docutils literal notranslate"><span class="pre">glmnet</span></code> with
-<code class="docutils literal notranslate"><span class="pre">intercept=TRUE</span></code> and <code class="docutils literal notranslate"><span class="pre">standardize=FALSE</span></code> does, give it the
-penalty weight 0. If the constant is the first of the <code class="docutils literal notranslate"><span class="pre">k</span></code> columns
-of <code class="docutils literal notranslate"><span class="pre">exog</span></code>, use <code class="docutils literal notranslate"><span class="pre">alpha</span> <span class="pre">*</span> <span class="pre">np.r_[0.0,</span> <span class="pre">np.ones(k</span> <span class="pre">-</span> <span class="pre">1)]</span></code>.</p></li>
-<li><p>To standardize the columns, as <code class="docutils literal notranslate"><span class="pre">standardize=TRUE</span></code> does, let
-<code class="docutils literal notranslate"><span class="pre">sd</span></code> be the standard deviations of the columns other than the
-constant, with the divisor <code class="docutils literal notranslate"><span class="pre">n</span></code>. Use the weights
-<code class="docutils literal notranslate"><span class="pre">alpha</span> <span class="pre">*</span> <span class="pre">np.r_[0.0,</span> <span class="pre">sd**2]</span></code> for the ridge penalty (<code class="docutils literal notranslate"><span class="pre">L1_wt=0</span></code>)
-and <code class="docutils literal notranslate"><span class="pre">alpha</span> <span class="pre">*</span> <span class="pre">np.r_[0.0,</span> <span class="pre">sd]</span></code> for the lasso (<code class="docutils literal notranslate"><span class="pre">L1_wt=1</span></code>). For
-other values of <code class="docutils literal notranslate"><span class="pre">L1_wt</span></code>, divide the columns of <code class="docutils literal notranslate"><span class="pre">exog</span></code> by
-<code class="docutils literal notranslate"><span class="pre">sd</span></code>, fit with the weights <code class="docutils literal notranslate"><span class="pre">alpha</span> <span class="pre">*</span> <span class="pre">np.r_[0.0,</span> <span class="pre">np.ones(k</span> <span class="pre">-</span> <span class="pre">1)]</span></code>
-and divide the estimated coefficients other than the constant by
-<code class="docutils literal notranslate"><span class="pre">sd</span></code>.</p></li>
+<li><p>To leave the constant unpenalized, give it the penalty weight 0.
+If the constant is the first of the <code class="docutils literal notranslate"><span class="pre">k</span></code> columns of <code class="docutils literal notranslate"><span class="pre">exog</span></code>, use
+<code class="docutils literal notranslate"><span class="pre">alpha</span> <span class="pre">*</span> <span class="pre">np.r_[0.0,</span> <span class="pre">np.ones(k</span> <span class="pre">-</span> <span class="pre">1)]</span></code>.</p></li>
+<li><p>To standardize the columns, let <code class="docutils literal notranslate"><span class="pre">sd</span></code> be the standard deviations
+of the columns other than the constant, with the divisor <code class="docutils literal notranslate"><span class="pre">n</span></code>.
+Use the weights <code class="docutils literal notranslate"><span class="pre">alpha</span> <span class="pre">*</span> <span class="pre">np.r_[0.0,</span> <span class="pre">sd**2]</span></code> for the ridge
+penalty (<code class="docutils literal notranslate"><span class="pre">L1_wt=0</span></code>) and <code class="docutils literal notranslate"><span class="pre">alpha</span> <span class="pre">*</span> <span class="pre">np.r_[0.0,</span> <span class="pre">sd]</span></code> for the lasso
+(<code class="docutils literal notranslate"><span class="pre">L1_wt=1</span></code>). For other values of <code class="docutils literal notranslate"><span class="pre">L1_wt</span></code>, divide the columns
+of <code class="docutils literal notranslate"><span class="pre">exog</span></code> by <code class="docutils literal notranslate"><span class="pre">sd</span></code>, fit with the weights
+<code class="docutils literal notranslate"><span class="pre">alpha</span> <span class="pre">*</span> <span class="pre">np.r_[0.0,</span> <span class="pre">np.ones(k</span> <span class="pre">-</span> <span class="pre">1)]</span></code> and divide the estimated
+coefficients other than the constant by <code class="docutils literal notranslate"><span class="pre">sd</span></code>.</p></li>
 </ul>
-<p>The estimates agree with those of <code class="docutils literal notranslate"><span class="pre">glmnet</span></code> up to the convergence
-tolerances of the two algorithms. In R, use the family object
-<code class="docutils literal notranslate"><span class="pre">gaussian()</span></code>: the default <code class="docutils literal notranslate"><span class="pre">family=&quot;gaussian&quot;</span></code> standardizes <code class="docutils literal notranslate"><span class="pre">y</span></code>
-and so divides the weight of the L2 penalty,
-<code class="docutils literal notranslate"><span class="pre">(1</span> <span class="pre">-</span> <span class="pre">L1_wt)</span> <span class="pre">*</span> <span class="pre">alpha</span></code>, by the standard deviation of <code class="docutils literal notranslate"><span class="pre">y</span></code> (with the
-divisor <code class="docutils literal notranslate"><span class="pre">n</span></code>).</p>
+<p>The estimates agree with those of such a fit up to the convergence
+tolerances of the two algorithms. Fits that also standardize the
+response, fitting <code class="docutils literal notranslate"><span class="pre">endog</span> <span class="pre">/</span> <span class="pre">sd_y</span></code> with the penalty weight
+<code class="docutils literal notranslate"><span class="pre">alpha</span> <span class="pre">/</span> <span class="pre">sd_y</span></code> and multiplying the coefficients by <code class="docutils literal notranslate"><span class="pre">sd_y</span></code>, where
+<code class="docutils literal notranslate"><span class="pre">sd_y</span></code> is the standard deviation of <code class="docutils literal notranslate"><span class="pre">endog</span></code> with the divisor
+<code class="docutils literal notranslate"><span class="pre">n</span></code>, divide the weight of the L2 penalty, <code class="docutils literal notranslate"><span class="pre">(1</span> <span class="pre">-</span> <span class="pre">L1_wt)</span> <span class="pre">*</span> <span class="pre">alpha</span></code>,
+by <code class="docutils literal notranslate"><span class="pre">sd_y</span></code> and leave that of the L1 penalty unchanged.</p>
 <p>Post-estimation results are based on the same data used to
 select variables, hence may be subject to overfitting biases.</p>
 <p>The elastic_net method uses the following keyword arguments:</p>
@@ -809,18 +809,19 @@ error.</p>
 </dl>
 <p>The cvxopt module is required to estimate a model using the square
 root lasso.</p>
-<p>The implementation is based on <a class="reference internal" href="#rd33cbda84eb5-friedmanetal2008" id="id1">[FriedmanEtAl2008]</a> and
-<a class="reference internal" href="#rd33cbda84eb5-bellonietal2011" id="id2">[BelloniEtAl2011]</a>.</p>
+<p>The implementation is based on <a class="reference internal" href="#rd33cbda84eb5-friedmanetal2008" id="id2">[FriedmanEtAl2008]</a> and
+<a class="reference internal" href="#rd33cbda84eb5-bellonietal2011" id="id3">[BelloniEtAl2011]</a>.</p>
 <p class="rubric">References</p>
 <div role="list" class="citation-list">
 <div class="citation" id="rd33cbda84eb5-friedmanetal2008" role="doc-biblioentry">
-<span class="label"><span class="fn-bracket">[</span><a role="doc-backlink" href="#id1">FriedmanEtAl2008</a><span class="fn-bracket">]</span></span>
+<span class="label"><span class="fn-bracket">[</span>FriedmanEtAl2008<span class="fn-bracket">]</span></span>
+<span class="backrefs">(<a role="doc-backlink" href="#id1">1</a>,<a role="doc-backlink" href="#id2">2</a>)</span>
 <p>Friedman, Hastie, Tibshirani (2008).
 Regularization paths for generalized linear models via coordinate
 descent.  Journal of Statistical Software 33(1), 1-22 Feb 2010.</p>
 </div>
 <div class="citation" id="rd33cbda84eb5-bellonietal2011" role="doc-biblioentry">
-<span class="label"><span class="fn-bracket">[</span><a role="doc-backlink" href="#id2">BelloniEtAl2011</a><span class="fn-bracket">]</span></span>
+<span class="label"><span class="fn-bracket">[</span><a role="doc-backlink" href="#id3">BelloniEtAl2011</a><span class="fn-bracket">]</span></span>
 <p>A Belloni, V Chernozhukov, L Wang (2011).
 Square-root Lasso: pivotal recovery of sparse signals via conic
 programming. Biometrika 98(4), 791-806.
