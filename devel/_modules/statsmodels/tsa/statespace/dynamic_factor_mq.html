@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tsa.statespace.dynamic_factor_mq &#8212; statsmodels 0.16.0 (+4943)</title>
+    <title>statsmodels.tsa.statespace.dynamic_factor_mq &#8212; statsmodels 0.16.0 (+4946)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+4943)" />
+  <meta name="docsearch:version" content="0.16.0 (+4946)" />
     <meta name="docbuild:last-update" content="Dec 12, 2026"/>
   
     
@@ -589,6 +589,7 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">int_like</span><span class="p">,</span> <span class="n">is_int_like</span><span class="p">,</span> <span class="n">string_like</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tsa.statespace</span><span class="w"> </span><span class="kn">import</span> <span class="n">initialization</span><span class="p">,</span> <span class="n">mlemodel</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tsa.statespace._quarterly_ar1</span><span class="w"> </span><span class="kn">import</span> <span class="n">QuarterlyAR1</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tsa.statespace.kalman_filter</span><span class="w"> </span><span class="kn">import</span> <span class="n">FILTER_UNIVARIATE</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tsa.statespace.kalman_smoother</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">SMOOTHER_STATE</span><span class="p">,</span>
     <span class="n">SMOOTHER_STATE_AUTOCOV</span><span class="p">,</span>
@@ -3318,6 +3319,23 @@
 <span class="sd">        --------</span>
 <span class="sd">        statsmodels.tsa.statespace.mlemodel.MLEModel.fit</span>
 <span class="sd">        statsmodels.tsa.statespace.mlemodel.MLEResults</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        The expectation steps and the results use the univariate Kalman</span>
+<span class="sd">        filter, which handles a singular forecast error covariance matrix</span>
+<span class="sd">        exactly. With the EM initialization, the matrix of the first period</span>
+<span class="sd">        is singular in many models, for example with idiosyncratic AR(1)</span>
+<span class="sd">        terms and no measurement error (the defaults) when every variable is</span>
+<span class="sd">        observed in the first period.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           The univariate Kalman filter is used. With the conventional</span>
+<span class="sd">           filter, the estimates and the loglikelihood of such models depended</span>
+<span class="sd">           on rounding: start parameters that differ in the last digits could</span>
+<span class="sd">           give fits that stop after a different number of iterations, at</span>
+<span class="sd">           different estimates.</span>
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_has_fixed_params</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s2">"Cannot fit using the EM algorithm while"</span>
@@ -3341,7 +3359,16 @@
 
         <span class="n">disp</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">disp</span><span class="p">)</span>
 
-        <span class="c1"># Perform expectation-maximization</span>
+        <span class="c1"># Perform expectation-maximization. The expectation steps and the</span>
+        <span class="c1"># results use the univariate filter: with the EM initialization, the</span>
+        <span class="c1"># initial state covariance matrix is the smoothed one of the first</span>
+        <span class="c1"># period of the previous iteration, which is singular in many models</span>
+        <span class="c1"># (e.g. with idiosyncratic AR(1) terms and no measurement error, when</span>
+        <span class="c1"># the first period is fully observed), and so is the forecast error</span>
+        <span class="c1"># covariance matrix of the first period. The univariate filter</span>
+        <span class="c1"># handles that exactly, while the conventional filter switches to it</span>
+        <span class="c1"># only where the Cholesky factorization fails, which depends on</span>
+        <span class="c1"># rounding</span>
         <span class="n">s</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_s</span>
         <span class="n">llf</span> <span class="o">=</span> <span class="p">[]</span>
         <span class="n">params</span> <span class="o">=</span> <span class="p">[</span><span class="n">start_params</span><span class="p">]</span>
@@ -3526,8 +3553,10 @@
             <span class="c1"># Note that because we are using params[-1], we are actually using</span>
             <span class="c1"># the results from one additional iteration compared to the</span>
             <span class="c1"># iteration at which we declared convergence.</span>
-            <span class="n">result</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">smooth</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">transformed</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-                                 <span class="n">cov_type</span><span class="o">=</span><span class="n">cov_type</span><span class="p">,</span> <span class="n">cov_kwds</span><span class="o">=</span><span class="n">cov_kwds</span><span class="p">)</span>
+            <span class="n">result</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">smooth</span><span class="p">(</span>
+                <span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">transformed</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">cov_type</span><span class="o">=</span><span class="n">cov_type</span><span class="p">,</span>
+                <span class="n">cov_kwds</span><span class="o">=</span><span class="n">cov_kwds</span><span class="p">,</span>
+                <span class="n">filter_method</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">filter_method</span> <span class="o">|</span> <span class="n">FILTER_UNIVARIATE</span><span class="p">)</span>
             <span class="k">if</span> <span class="n">em_initialization</span><span class="p">:</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initialization</span> <span class="o">=</span> <span class="n">base_init</span>
 
@@ -3567,10 +3596,12 @@
         <span class="k">if</span> <span class="n">init</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">base_init</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initialization</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initialization</span> <span class="o">=</span> <span class="n">init</span>
-        <span class="c1"># Perform smoothing, only saving what is required</span>
+        <span class="c1"># Perform smoothing, only saving what is required, with the univariate</span>
+        <span class="c1"># filter (see fit_em)</span>
         <span class="n">res</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">smooth</span><span class="p">(</span>
             <span class="n">SMOOTHER_STATE</span> <span class="o">|</span> <span class="n">SMOOTHER_STATE_COV</span> <span class="o">|</span> <span class="n">SMOOTHER_STATE_AUTOCOV</span><span class="p">,</span>
-            <span class="n">update_filter</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+            <span class="n">update_filter</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+            <span class="n">filter_method</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">filter_method</span> <span class="o">|</span> <span class="n">FILTER_UNIVARIATE</span><span class="p">)</span>
         <span class="n">res</span><span class="o">.</span><span class="n">llf_obs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">_kalman_filter</span><span class="o">.</span><span class="n">loglikelihood</span><span class="p">,</span> <span class="n">copy</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
         <span class="c1"># Reset initialization</span>
