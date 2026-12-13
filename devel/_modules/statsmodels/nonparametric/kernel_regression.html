@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.nonparametric.kernel_regression &#8212; statsmodels 0.16.0 (+5337)</title>
+    <title>statsmodels.nonparametric.kernel_regression &#8212; statsmodels 0.16.0 (+5352)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+5337)" />
+  <meta name="docsearch:version" content="0.16.0 (+5352)" />
     <meta name="docbuild:last-update" content="Dec 13, 2026"/>
   
     
@@ -610,6 +610,7 @@
     <span class="n">gpke</span><span class="p">,</span>
     <span class="n">initialize_generator</span><span class="p">,</span>
     <span class="n">kernel_func</span><span class="p">,</span>
+    <span class="n">pairwise_product_kernel</span><span class="p">,</span>
 <span class="p">)</span>
 
 <span class="n">__all__</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"KernelCensoredReg"</span><span class="p">,</span> <span class="s2">"KernelReg"</span><span class="p">]</span>
@@ -774,6 +775,11 @@
 <span class="sd">        The bandwidth parameters.</span>
 <span class="sd">    """</span>
 
+    <span class="c1"># The leave-one-out criterion at a bandwidth for which an estimate has no</span>
+    <span class="c1"># observation with a positive weight.  The largest float keeps the</span>
+    <span class="c1"># bandwidth search away from these bandwidths.</span>
+    <span class="n">_cv_penalty</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span><span class="o">.</span><span class="n">max</span>
+
     <span class="nd">@deprecate_kwarg</span><span class="p">(</span><span class="s2">"seed"</span><span class="p">,</span> <span class="s2">"rng"</span><span class="p">)</span>
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
         <span class="bp">self</span><span class="p">,</span>
@@ -844,7 +850,9 @@
                 <span class="k">return</span> <span class="n">h0</span><span class="p">[</span><span class="n">ix_cont</span><span class="p">]</span>
             <span class="c1"># Workaround to avoid instance methods in __dict__</span>
             <span class="k">if</span> <span class="n">bw</span> <span class="o">==</span> <span class="s2">"cv_ls"</span><span class="p">:</span>
-                <span class="n">res</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">cv_loo</span>
+                <span class="c1"># the vectorized criterion of the local constant estimator</span>
+                <span class="n">res</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_cv_loo_lc</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">reg_type</span> <span class="o">==</span> <span class="s2">"lc"</span> <span class="k">else</span> <span class="bp">self</span><span class="o">.</span><span class="n">cv_loo</span>
+                <span class="n">h0</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_cv_ls_start</span><span class="p">(</span><span class="n">res</span><span class="p">,</span> <span class="n">h0</span><span class="p">)</span>
             <span class="k">else</span><span class="p">:</span>  <span class="c1"># bw == 'aic'</span>
                 <span class="n">res</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">aic_hurvich</span>
             <span class="c1"># only cv_loo takes the estimator</span>
@@ -1105,7 +1113,24 @@
 
 <span class="sd">        where :math:`g_{-i}(X_{i})` is the leave-one-out estimator of g(X)</span>
 <span class="sd">        and :math:`h` is the vector of bandwidths</span>
+
+<span class="sd">        The leave-one-out estimate at an observation is not defined if the</span>
+<span class="sd">        product kernel of every other observation is zero there, which</span>
+<span class="sd">        happens with the tricube kernel when there is no other observation</span>
+<span class="sd">        within the bandwidth.  The criterion is then the largest float, which</span>
+<span class="sd">        keeps the bandwidth search away from these bandwidths.  If it is the</span>
+<span class="sd">        largest float at the start of the search of ``bw="cv_ls"``, the</span>
+<span class="sd">        bandwidths of the continuous variables of the start are doubled until</span>
+<span class="sd">        every leave-one-out estimate is defined.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           The criterion is the largest float if a leave-one-out estimate is</span>
+<span class="sd">           not defined.  It was nan for the local constant estimator, and the</span>
+<span class="sd">           local linear estimate was 0.</span>
 <span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_empty_loo_neighbourhood</span><span class="p">(</span><span class="n">bw</span><span class="p">):</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_cv_penalty</span>
         <span class="n">LOO_X</span> <span class="o">=</span> <span class="n">LeaveOneOut</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">)</span>
         <span class="n">LOO_Y</span> <span class="o">=</span> <span class="n">LeaveOneOut</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">)</span><span class="o">.</span><span class="fm">__iter__</span><span class="p">()</span>
         <span class="n">L</span> <span class="o">=</span> <span class="mi">0</span>
@@ -1117,6 +1142,117 @@
         <span class="c1"># Note: There might be a way to vectorize this. See p.72 in [1]</span>
         <span class="k">return</span> <span class="n">L</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">nobs</span></div>
 
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_cv_ls_start</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">criterion</span><span class="p">,</span> <span class="n">h0</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Widen the start of the search until the leave-one-out estimates exist</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        criterion : callable</span>
+<span class="sd">            The leave-one-out criterion, called as ``criterion(bw, func)``.</span>
+<span class="sd">        h0 : ndarray</span>
+<span class="sd">            The start of the bandwidth search.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        ndarray</span>
+<span class="sd">            `h0` with the bandwidths of the continuous variables doubled until</span>
+<span class="sd">            the criterion is not the penalty for an undefined leave-one-out</span>
+<span class="sd">            estimate, at most 10 times.</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        The search does not leave a start at which the criterion is the</span>
+<span class="sd">        penalty, because the criterion is the same at the nearby bandwidths.</span>
+<span class="sd">        The normal reference start is too small for the tricube kernel, whose</span>
+<span class="sd">        support is the bandwidth.</span>
+<span class="sd">        """</span>
+        <span class="n">ix_cont</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">_get_type_pos</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">var_type</span><span class="p">)</span>
+        <span class="n">func</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">est</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">reg_type</span><span class="p">]</span>
+        <span class="c1"># the search starts inside the bounds</span>
+        <span class="n">h0</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">h0</span><span class="p">,</span> <span class="o">*</span><span class="bp">self</span><span class="o">.</span><span class="n">_get_bw_bounds</span><span class="p">())</span>
+        <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">10</span><span class="p">):</span>
+            <span class="k">if</span> <span class="n">criterion</span><span class="p">(</span><span class="n">h0</span><span class="p">,</span> <span class="n">func</span><span class="p">)</span> <span class="o">&lt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">_cv_penalty</span><span class="p">:</span>
+                <span class="k">break</span>
+            <span class="n">h0</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">ix_cont</span><span class="p">,</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">h0</span><span class="p">,</span> <span class="n">h0</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">h0</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_empty_loo_neighbourhood</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">bw</span><span class="p">,</span> <span class="n">weights</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Whether a leave-one-out estimate has no observation with a weight</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        bw : array_like</span>
+<span class="sd">            Vector of bandwidth values.</span>
+<span class="sd">        weights : ndarray, optional</span>
+<span class="sd">            The weights of the observations in the estimator, a column.  The</span>
+<span class="sd">            default gives every observation the same weight.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        bool</span>
+<span class="sd">            True if, at some observation, the product kernel times the weight</span>
+<span class="sd">            is zero for every other observation.</span>
+<span class="sd">        """</span>
+        <span class="n">kernel</span> <span class="o">=</span> <span class="n">pairwise_product_kernel</span><span class="p">(</span>
+            <span class="n">bw</span><span class="p">,</span>
+            <span class="n">data</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span>
+            <span class="n">var_type</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">var_type</span><span class="p">,</span>
+            <span class="n">ckertype</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">ckertype</span><span class="p">,</span>
+            <span class="n">ukertype</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">ukertype</span><span class="p">,</span>
+            <span class="n">okertype</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">okertype</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="n">np</span><span class="o">.</span><span class="n">fill_diagonal</span><span class="p">(</span><span class="n">kernel</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">weights</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="c1"># the kernel is symmetric, column j is the observation j</span>
+            <span class="n">kernel</span> <span class="o">=</span> <span class="n">kernel</span> <span class="o">*</span> <span class="n">weights</span><span class="o">.</span><span class="n">T</span>
+        <span class="k">return</span> <span class="nb">bool</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">kernel</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">))</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_cv_loo_lc</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">bw</span><span class="p">,</span> <span class="n">func</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        The leave-one-out criterion of the local constant estimator</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        bw : array_like</span>
+<span class="sd">            Vector of bandwidth values.</span>
+<span class="sd">        func : callable, optional</span>
+<span class="sd">            Not used.  The bandwidth search passes the estimator to every</span>
+<span class="sd">            criterion.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        L : float</span>
+<span class="sd">            The value of the criterion of `cv_loo` for the local constant</span>
+<span class="sd">            estimator.</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        The leave-one-out estimates are the products of the matrix of the</span>
+<span class="sd">        kernel weights of every pair of observations, with a zero diagonal,</span>
+<span class="sd">        and `endog`, divided by the row sums of the matrix.</span>
+<span class="sd">        """</span>
+        <span class="n">endog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span>
+        <span class="n">exog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span>
+        <span class="n">K</span> <span class="o">=</span> <span class="n">pairwise_product_kernel</span><span class="p">(</span>
+            <span class="n">bw</span><span class="p">,</span>
+            <span class="n">data</span><span class="o">=</span><span class="n">exog</span><span class="p">,</span>
+            <span class="n">var_type</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">var_type</span><span class="p">,</span>
+            <span class="n">ckertype</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">ckertype</span><span class="p">,</span>
+            <span class="n">ukertype</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">ukertype</span><span class="p">,</span>
+            <span class="n">okertype</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">okertype</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="n">Kzerodiag</span> <span class="o">=</span> <span class="n">K</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">K</span><span class="p">))</span>
+        <span class="n">k</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">Kzerodiag</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">k</span> <span class="o">==</span> <span class="mi">0</span><span class="p">):</span>
+            <span class="c1"># a leave-one-out estimate is not defined, see cv_loo</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_cv_penalty</span>
+        <span class="n">Y</span> <span class="o">=</span> <span class="n">endog</span><span class="o">.</span><span class="n">flatten</span><span class="p">()</span>
+        <span class="n">G</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">Kzerodiag</span><span class="p">,</span> <span class="n">Y</span><span class="p">)</span> <span class="o">/</span> <span class="n">k</span>
+        <span class="n">L</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">((</span><span class="n">G</span> <span class="o">-</span> <span class="n">Y</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">L</span>
 
 <div class="viewcode-block" id="KernelReg.r_squared">
 <a class="viewcode-back" href="../../../generated/statsmodels.nonparametric.kernel_regression.KernelReg.r_squared.html#statsmodels.nonparametric.kernel_regression.KernelReg.r_squared">[docs]</a>
@@ -1600,7 +1736,18 @@
 
 <span class="sd">        where :math:`g_{-i}(X_{i})` is the leave-one-out estimator of g(X)</span>
 <span class="sd">        and :math:`h` is the vector of bandwidths</span>
+
+<span class="sd">        The criterion is the largest float if a leave-one-out estimate is not</span>
+<span class="sd">        defined, see `KernelReg.cv_loo`.  An observation with a zero weight,</span>
+<span class="sd">        a censored observation at the largest value, does not count.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           The criterion is the largest float if a leave-one-out estimate is</span>
+<span class="sd">           not defined.  The estimate was 0.</span>
 <span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_empty_loo_neighbourhood</span><span class="p">(</span><span class="n">bw</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">W_in</span><span class="p">):</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_cv_penalty</span>
         <span class="n">LOO_X</span> <span class="o">=</span> <span class="n">LeaveOneOut</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">)</span>
         <span class="n">LOO_Y</span> <span class="o">=</span> <span class="n">LeaveOneOut</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">)</span><span class="o">.</span><span class="fm">__iter__</span><span class="p">()</span>
         <span class="n">LOO_W</span> <span class="o">=</span> <span class="n">LeaveOneOut</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">W_in</span><span class="p">)</span><span class="o">.</span><span class="fm">__iter__</span><span class="p">()</span>
