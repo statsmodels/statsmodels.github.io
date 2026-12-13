@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.nonparametric._kernel_base &#8212; statsmodels 0.16.0 (+5322)</title>
+    <title>statsmodels.nonparametric._kernel_base &#8212; statsmodels 0.16.0 (+5326)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+5322)" />
+  <meta name="docsearch:version" content="0.16.0 (+5326)" />
     <meta name="docbuild:last-update" content="Dec 13, 2026"/>
   
     
@@ -569,6 +569,8 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.compat.scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">_mquantiles</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">copy</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">functools</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">optimize</span>
@@ -626,6 +628,39 @@
     <span class="k">return</span> <span class="n">dispersion</span>
 
 
+<span class="n">NORMAL_REFERENCE_MSG</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="s2">"The normal reference bandwidths of this model will change after "</span>
+    <span class="s2">"statsmodels 0.18 is released. The bandwidth of a continuous variable "</span>
+    <span class="s2">"will be 1.06 * min(std, IQR / 1.349) * nobs ** (-1 / (4 + q)), where "</span>
+    <span class="s2">"std and IQR are its standard deviation and interquartile range and q "</span>
+    <span class="s2">"is the number of continuous variables, instead of "</span>
+    <span class="s2">"1.06 * std * nobs ** (-1 / (4 + k_vars)). The bandwidth of a discrete "</span>
+    <span class="s2">"variable will be 0, so that the probabilities of its levels are "</span>
+    <span class="s2">"estimated by their relative frequencies, instead of the rule of thumb "</span>
+    <span class="s2">"for continuous variables applied to the numeric codes of its levels. "</span>
+    <span class="s2">"Pass bw explicitly to silence this warning: the bw attribute of this "</span>
+    <span class="s2">"model to keep the current bandwidths, or the future ones to use them "</span>
+    <span class="s2">"now."</span>
+<span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_ignore_normal_reference_warning</span><span class="p">(</span><span class="n">func</span><span class="p">):</span>
+    <span class="c1"># The models of the sub-samples of the efficient bandwidth estimation use</span>
+    <span class="c1"># the bandwidth method of the full model, which warns once itself</span>
+    <span class="nd">@functools</span><span class="o">.</span><span class="n">wraps</span><span class="p">(</span><span class="n">func</span><span class="p">)</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">wrapper</span><span class="p">(</span><span class="o">*</span><span class="n">args</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+        <span class="k">with</span> <span class="n">warnings</span><span class="o">.</span><span class="n">catch_warnings</span><span class="p">():</span>
+            <span class="n">warnings</span><span class="o">.</span><span class="n">filterwarnings</span><span class="p">(</span>
+                <span class="s2">"ignore"</span><span class="p">,</span>
+                <span class="n">message</span><span class="o">=</span><span class="s2">"The normal reference bandwidths of this model"</span><span class="p">,</span>
+                <span class="n">category</span><span class="o">=</span><span class="ne">FutureWarning</span><span class="p">,</span>
+            <span class="p">)</span>
+            <span class="k">return</span> <span class="n">func</span><span class="p">(</span><span class="o">*</span><span class="n">args</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">wrapper</span>
+
+
+<span class="nd">@_ignore_normal_reference_warning</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">_compute_subset</span><span class="p">(</span>
     <span class="n">class_type</span><span class="p">,</span>
     <span class="n">data</span><span class="p">,</span>
@@ -792,8 +827,11 @@
         <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">bw</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_bw_method</span> <span class="o">=</span> <span class="s2">"user-specified"</span>
             <span class="n">res</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="n">bw</span><span class="p">,</span> <span class="s2">"bw"</span><span class="p">,</span> <span class="n">ndim</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
-            <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">res</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">):</span>
-                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"bw must be positive"</span><span class="p">)</span>
+            <span class="c1"># the kernel of a discrete variable with a zero bandwidth is the</span>
+            <span class="c1"># indicator of the level</span>
+            <span class="n">ix_cont</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">_get_type_pos</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">data_type</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">res</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">res</span><span class="p">[</span><span class="n">ix_cont</span><span class="p">]</span> <span class="o">==</span> <span class="mi">0</span><span class="p">):</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"bw must be positive, or 0 for discrete variables"</span><span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
             <span class="c1"># The user specified a bandwidth selection method</span>
             <span class="k">if</span> <span class="n">bw</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"normal_reference"</span><span class="p">,</span> <span class="s2">"cv_ml"</span><span class="p">,</span> <span class="s2">"cv_ls"</span><span class="p">):</span>
@@ -1013,6 +1051,69 @@
         <span class="n">X</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
         <span class="n">bw</span> <span class="o">=</span> <span class="mf">1.06</span> <span class="o">*</span> <span class="n">X</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">nobs</span> <span class="o">**</span> <span class="p">(</span><span class="o">-</span><span class="mf">1.0</span> <span class="o">/</span> <span class="p">(</span><span class="mi">4</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]))</span>
         <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_set_bw_bounds</span><span class="p">(</span><span class="n">bw</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_future_normal_reference</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        The normal reference bandwidths after statsmodels 0.18 is released</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        ndarray</span>
+<span class="sd">            The bandwidths of the normal reference rule of thumb of the</span>
+<span class="sd">            continuous variables, and 0 for the discrete variables.</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        The bandwidth of a continuous variable is</span>
+
+<span class="sd">        ``h = 1.06 * min(s, IQR / 1.349) * n ** (-1 / (4 + q))``</span>
+
+<span class="sd">        where ``s`` and ``IQR`` are the standard deviation and the</span>
+<span class="sd">        interquartile range of the variable, ``n`` is the number of</span>
+<span class="sd">        observations and ``q`` is the number of continuous variables.  The</span>
+<span class="sd">        efficient bandwidth estimation rescales the bandwidths of the</span>
+<span class="sd">        sub-samples with the same scale and rate, so that the normal</span>
+<span class="sd">        reference bandwidths of the sub-samples are rescaled to the normal</span>
+<span class="sd">        reference bandwidths of the full sample.</span>
+<span class="sd">        """</span>
+        <span class="n">ix_cont</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">_get_type_pos</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">data_type</span><span class="p">)</span>
+        <span class="n">bw</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
+        <span class="n">n_cont</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">count_nonzero</span><span class="p">(</span><span class="n">ix_cont</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">n_cont</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="n">dispersion</span> <span class="o">=</span> <span class="n">_compute_min_std_IQR</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[:,</span> <span class="n">ix_cont</span><span class="p">])</span>
+            <span class="n">bw</span><span class="p">[</span><span class="n">ix_cont</span><span class="p">]</span> <span class="o">=</span> <span class="mf">1.06</span> <span class="o">*</span> <span class="n">dispersion</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">nobs</span> <span class="o">**</span> <span class="p">(</span><span class="o">-</span><span class="mf">1.0</span> <span class="o">/</span> <span class="p">(</span><span class="mi">4</span> <span class="o">+</span> <span class="n">n_cont</span><span class="p">))</span>
+        <span class="k">return</span> <span class="n">bw</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_normal_reference_changes</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Whether the normal reference bandwidths change after 0.18</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        bool</span>
+<span class="sd">            True if the bandwidths are normal reference bandwidths that</span>
+<span class="sd">            differ from :meth:`_future_normal_reference`.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_bw_method</span> <span class="o">!=</span> <span class="s2">"normal_reference"</span><span class="p">:</span>
+            <span class="k">return</span> <span class="kc">False</span>
+        <span class="c1"># The bandwidth of a discrete variable is positive now and 0 in the</span>
+        <span class="c1"># future.  The future efficient bandwidths equal the future</span>
+        <span class="c1"># bandwidths of the full sample, except with return_only_bw, whose</span>
+        <span class="c1"># bandwidths of the sub-samples differ from them, so that it warns.</span>
+        <span class="n">future</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_future_normal_reference</span><span class="p">()</span>
+        <span class="k">return</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">bw</span><span class="p">,</span> <span class="n">future</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_warn_normal_reference</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Warn if the normal reference bandwidths change after 0.18</span>
+
+<span class="sd">        Called by the ``__init__`` methods of the density estimators after</span>
+<span class="sd">        the bandwidth is computed.  The cross-validation methods start at the</span>
+<span class="sd">        normal reference bandwidths and do not warn.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_normal_reference_changes</span><span class="p">():</span>
+            <span class="c1"># the __init__ methods are wrapped by deprecate_kwarg</span>
+            <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span><span class="n">NORMAL_REFERENCE_MSG</span><span class="p">,</span> <span class="ne">FutureWarning</span><span class="p">,</span> <span class="n">stacklevel</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_get_bw_bounds</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
