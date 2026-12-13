@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.nonparametric.kde &#8212; statsmodels 0.16.0 (+5316)</title>
+    <title>statsmodels.nonparametric.kde &#8212; statsmodels 0.16.0 (+5322)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+5316)" />
+  <meta name="docsearch:version" content="0.16.0 (+5322)" />
     <meta name="docbuild:last-update" content="Dec 13, 2026"/>
   
     
@@ -593,7 +593,6 @@
 <span class="p">)</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">.</span><span class="w"> </span><span class="kn">import</span> <span class="n">bandwidths</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">.kdetools</span><span class="w"> </span><span class="kn">import</span> <span class="n">forrt</span><span class="p">,</span> <span class="n">revrt</span><span class="p">,</span> <span class="n">silverman_transform</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">.linbin</span><span class="w"> </span><span class="kn">import</span> <span class="n">fast_linbin</span>
 
 <span class="c1"># Kernels Switch for estimators</span>
@@ -736,7 +735,16 @@
 <span class="sd">            Whether or not to use FFT. FFT implementation is more</span>
 <span class="sd">            computationally efficient. However, only the Gaussian kernel</span>
 <span class="sd">            is implemented. If FFT is False, then a 'nobs' x 'gridsize'</span>
-<span class="sd">            intermediate array is created.</span>
+<span class="sd">            intermediate array is created. With FFT the density is</span>
+<span class="sd">            computed from the data binned on a finer grid and interpolated</span>
+<span class="sd">            onto `support`; see `kdensityfft`.</span>
+
+<span class="sd">            .. versionchanged:: 0.16.0</span>
+
+<span class="sd">               The FFT density had a bandwidth that was too large by the</span>
+<span class="sd">               factor gridsize / (gridsize - 1) and added the kernel mass</span>
+<span class="sd">               past one end of the grid at the other end. See</span>
+<span class="sd">               `kdensityfft`.</span>
 <span class="sd">        weights : array_like, optional</span>
 <span class="sd">            Optional weights. Only used if `fft` is False.</span>
 <span class="sd">        gridsize : int, optional</span>
@@ -1274,11 +1282,25 @@
 <span class="sd">    Notes</span>
 <span class="sd">    -----</span>
 <span class="sd">    Only the default kernel is implemented. Weights are not implemented yet.</span>
-<span class="sd">    This follows Silverman (1982) with changes suggested by Jones and Lotwick</span>
-<span class="sd">    (1984). However, the discretization step is replaced by linear binning</span>
-<span class="sd">    of Fan and Marron (1994). This should be extended to accept the parts</span>
-<span class="sd">    that are dependent only on the data to speed things up for</span>
-<span class="sd">    cross-validation.</span>
+<span class="sd">    The observations are linearly binned (Fan and Marron, 1994) on a grid of</span>
+<span class="sd">    ``max(gridsize, 512)`` points from ``min(x) - (cut + 4) * bw`` to</span>
+<span class="sd">    ``max(x) + (cut + 4) * bw``. The binned weights are convolved with the</span>
+<span class="sd">    Gaussian kernel at the distances between the grid points with an FFT of</span>
+<span class="sd">    twice the length of the grid (Silverman, 1982), so that the kernel mass</span>
+<span class="sd">    past one end of the grid is not added at the other end, and the result</span>
+<span class="sd">    is linearly interpolated onto the returned grid. The density differs</span>
+<span class="sd">    from the exact kernel density estimate by at most</span>
+<span class="sd">    ``0.1 * (delta / bw) ** 2 / bw``, where delta is the spacing of the</span>
+<span class="sd">    binning grid, half from the binning and half from the interpolation.</span>
+
+<span class="sd">    .. versionchanged:: 0.16.0</span>
+
+<span class="sd">       The density was computed on the returned grid, with the range of the</span>
+<span class="sd">       grid instead of its period in the transform of the kernel, which made</span>
+<span class="sd">       the bandwidth too large by the factor gridsize / (gridsize - 1), and</span>
+<span class="sd">       without padding, so the kernel mass past one end of the grid was added</span>
+<span class="sd">       at the other end. The density changes slightly with the default cut=3</span>
+<span class="sd">       and substantially for smaller values of cut.</span>
 
 <span class="sd">    References</span>
 <span class="sd">    ----------</span>
@@ -1342,39 +1364,29 @@
 
     <span class="n">a</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">min</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">-</span> <span class="n">cut</span> <span class="o">*</span> <span class="n">bw</span>
     <span class="n">b</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">+</span> <span class="n">cut</span> <span class="o">*</span> <span class="n">bw</span>
-    <span class="n">grid</span><span class="p">,</span> <span class="n">delta</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">gridsize</span><span class="p">),</span> <span class="n">retstep</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-    <span class="n">RANGE</span> <span class="o">=</span> <span class="n">b</span> <span class="o">-</span> <span class="n">a</span>
+    <span class="n">grid</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">gridsize</span><span class="p">))</span>
 
-    <span class="c1"># TODO: Fix this?</span>
-    <span class="c1"># This is the Silverman binning function, but I believe it's buggy (SS)</span>
-    <span class="c1"># weighting according to Silverman</span>
-    <span class="c1">#    count = counts(x,grid)</span>
-    <span class="c1">#    binned = np.zeros_like(grid)    # xi_{k} in Silverman</span>
-    <span class="c1">#    j = 0</span>
-    <span class="c1">#    for k in range(int(gridsize-1)):</span>
-    <span class="c1">#        if count[k]&gt;0: # there are points of x in the grid here</span>
-    <span class="c1">#            Xingrid = x[j:j+count[k]] # get all these points</span>
-    <span class="c1">#            # get weights at grid[k],grid[k+1]</span>
-    <span class="c1">#            binned[k] += np.sum(grid[k+1]-Xingrid)</span>
-    <span class="c1">#            binned[k+1] += np.sum(Xingrid-grid[k])</span>
-    <span class="c1">#            j += count[k]</span>
-    <span class="c1">#    binned /= (nobs)*delta**2 # normalize binned to sum to 1/delta</span>
+    <span class="c1"># 2 Bin the data linearly on a grid of at least 512 points that extends 4</span>
+    <span class="c1"># bandwidths past both ends of grid. The binned weights sum to 1.</span>
+    <span class="n">nbin</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">gridsize</span><span class="p">),</span> <span class="mi">512</span><span class="p">)</span>
+    <span class="n">lo</span> <span class="o">=</span> <span class="n">a</span> <span class="o">-</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">bw</span>
+    <span class="n">up</span> <span class="o">=</span> <span class="n">b</span> <span class="o">+</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">bw</span>
+    <span class="n">bin_grid</span><span class="p">,</span> <span class="n">delta</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="n">lo</span><span class="p">,</span> <span class="n">up</span><span class="p">,</span> <span class="n">nbin</span><span class="p">,</span> <span class="n">retstep</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">binned</span> <span class="o">=</span> <span class="n">fast_linbin</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">lo</span><span class="p">,</span> <span class="n">up</span><span class="p">,</span> <span class="n">nbin</span><span class="p">)</span> <span class="o">/</span> <span class="n">nobs</span>
 
-    <span class="c1"># NOTE: THE ABOVE IS WRONG, JUST TRY WITH LINEAR BINNING</span>
-    <span class="n">binned</span> <span class="o">=</span> <span class="n">fast_linbin</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">gridsize</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">delta</span> <span class="o">*</span> <span class="n">nobs</span><span class="p">)</span>
+    <span class="c1"># 3 Convolve the binned weights with the gaussian kernel at the distances</span>
+    <span class="c1"># 0, delta, ..., nbin * delta, -(nbin - 1) * delta, ..., -delta between</span>
+    <span class="c1"># the grid points. The FFT of length 2 * nbin zero pads the binned</span>
+    <span class="c1"># weights, so the circular convolution does not wrap around. Negative</span>
+    <span class="c1"># values are rounding errors.</span>
+    <span class="n">nfft</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">nbin</span>
+    <span class="n">dist</span> <span class="o">=</span> <span class="n">delta</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">nbin</span> <span class="o">+</span> <span class="mi">1</span><span class="p">),</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">nbin</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">)]</span>
+    <span class="n">kern_vals</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="mf">0.5</span> <span class="o">*</span> <span class="p">(</span><span class="n">dist</span> <span class="o">/</span> <span class="n">bw</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="p">)</span> <span class="o">*</span> <span class="n">bw</span><span class="p">)</span>
+    <span class="n">conv</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">fft</span><span class="o">.</span><span class="n">rfft</span><span class="p">(</span><span class="n">binned</span><span class="p">,</span> <span class="n">nfft</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">fft</span><span class="o">.</span><span class="n">rfft</span><span class="p">(</span><span class="n">kern_vals</span><span class="p">)</span>
+    <span class="n">f</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">fft</span><span class="o">.</span><span class="n">irfft</span><span class="p">(</span><span class="n">conv</span><span class="p">,</span> <span class="n">nfft</span><span class="p">)[:</span><span class="n">nbin</span><span class="p">],</span> <span class="mi">0</span><span class="p">)</span>
 
-    <span class="c1"># step 2 compute FFT of the weights, using Munro (1976) FFT convention</span>
-    <span class="n">y</span> <span class="o">=</span> <span class="n">forrt</span><span class="p">(</span><span class="n">binned</span><span class="p">)</span>
-
-    <span class="c1"># step 3 and 4 for optimal bw compute zstar and the density estimate f</span>
-    <span class="c1"># do not have to redo the above if just changing bw, ie., for cross val</span>
-
-    <span class="c1"># NOTE: silverman_transform is the closed form solution of the FFT of the</span>
-    <span class="c1"># gaussian kernel. Not yet sure how to generalize it.</span>
-    <span class="n">zstar</span> <span class="o">=</span> <span class="n">silverman_transform</span><span class="p">(</span><span class="n">bw</span><span class="p">,</span> <span class="n">gridsize</span><span class="p">,</span> <span class="n">RANGE</span><span class="p">)</span> <span class="o">*</span> <span class="n">y</span>
-    <span class="c1"># 3.49 in Silverman</span>
-    <span class="c1"># 3.50 w Gaussian kernel</span>
-    <span class="n">f</span> <span class="o">=</span> <span class="n">revrt</span><span class="p">(</span><span class="n">zstar</span><span class="p">)</span>
+    <span class="c1"># 4 Interpolate linearly from the binning grid onto grid</span>
+    <span class="n">f</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">interp</span><span class="p">(</span><span class="n">grid</span><span class="p">,</span> <span class="n">bin_grid</span><span class="p">,</span> <span class="n">f</span><span class="p">)</span>
 
     <span class="c1"># With retgrid=True (the default) KDEResult has exactly the same length</span>
     <span class="c1"># and contents as the legacy (density, grid, bw) tuple, so it is adopted</span>
