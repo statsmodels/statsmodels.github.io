@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.nonparametric.kde &#8212; statsmodels 0.16.0 (+5730)</title>
+    <title>statsmodels.nonparametric.kde &#8212; statsmodels 0.16.0 (+5741)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+5730)" />
+  <meta name="docsearch:version" content="0.16.0 (+5741)" />
     <meta name="docbuild:last-update" content="Dec 13, 2026"/>
   
     
@@ -581,8 +581,9 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">integrate</span><span class="p">,</span> <span class="n">special</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">integrate</span><span class="p">,</span> <span class="n">optimize</span><span class="p">,</span> <span class="n">special</span>
 
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.base.covtype</span><span class="w"> </span><span class="kn">import</span> <span class="n">_stacklevel_outside_statsmodels</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.nonparametric</span><span class="w"> </span><span class="kn">import</span> <span class="n">kde_kernels</span> <span class="k">as</span> <span class="n">kernels</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._decorators</span><span class="w"> </span><span class="kn">import</span> <span class="n">cache_readonly</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
@@ -707,6 +708,36 @@
         <span class="n">_</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">density</span>
     <span class="k">except</span> <span class="ne">Exception</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Call fit to fit the density first"</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">exc</span>
+
+
+<span class="c1"># The largest absolute seventh derivative of the standard normal density,</span>
+<span class="c1"># |He_7(z) phi(z)| at z = 0.539</span>
+<span class="n">_GAUSSIAN_D7</span> <span class="o">=</span> <span class="mf">14.18</span>
+
+<span class="c1"># The largest absolute slope of each kernel with bandwidth 1. The density of</span>
+<span class="c1"># the uniform kernel jumps.</span>
+<span class="n">_KERNEL_SLOPE</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="n">kernels</span><span class="o">.</span><span class="n">Gaussian</span><span class="p">:</span> <span class="mf">0.242</span><span class="p">,</span>  <span class="c1"># exp(-1 / 2) / sqrt(2 pi)</span>
+    <span class="n">kernels</span><span class="o">.</span><span class="n">Uniform</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span><span class="p">,</span>
+    <span class="n">kernels</span><span class="o">.</span><span class="n">Triangular</span><span class="p">:</span> <span class="mf">1.0</span><span class="p">,</span>
+    <span class="n">kernels</span><span class="o">.</span><span class="n">Epanechnikov</span><span class="p">:</span> <span class="mf">1.5</span><span class="p">,</span>
+    <span class="n">kernels</span><span class="o">.</span><span class="n">Biweight</span><span class="p">:</span> <span class="mf">1.444</span><span class="p">,</span>  <span class="c1"># 15 / 4 * z * (1 - z**2) at z**2 = 1 / 3</span>
+    <span class="n">kernels</span><span class="o">.</span><span class="n">Triweight</span><span class="p">:</span> <span class="mf">1.879</span><span class="p">,</span>  <span class="c1"># 105 / 16 * z * (1 - z**2)**2 at z**2 = 1 / 5</span>
+    <span class="n">kernels</span><span class="o">.</span><span class="n">Cosine</span><span class="p">:</span> <span class="mf">1.234</span><span class="p">,</span>  <span class="c1"># pi**2 / 8</span>
+    <span class="n">kernels</span><span class="o">.</span><span class="n">Cosine2</span><span class="p">:</span> <span class="mf">6.284</span><span class="p">,</span>  <span class="c1"># 2 pi</span>
+    <span class="n">kernels</span><span class="o">.</span><span class="n">Tricube</span><span class="p">:</span> <span class="mf">1.737</span><span class="p">,</span>  <span class="c1"># 70 / 9 * u**2 * (1 - u**3)**2 at u**3 = 1 / 4</span>
+<span class="p">}</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_ppf_tolerance</span><span class="p">(</span><span class="n">scaled_density</span><span class="p">,</span> <span class="n">target</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Tolerance of the cdf at a quantile.</span>
+
+<span class="sd">    The quantile is within 1e-12 bandwidths of the root, to first order, or</span>
+<span class="sd">    the cdf within 8 rounding errors of the target. scaled_density is the</span>
+<span class="sd">    density times the bandwidth.</span>
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="mf">1e-12</span> <span class="o">*</span> <span class="n">scaled_density</span> <span class="o">+</span> <span class="mi">8</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span> <span class="o">*</span> <span class="n">target</span>
 
 
 <span class="c1"># Kernel Density Estimator Class</span>
@@ -1182,14 +1213,246 @@
 <span class="sd">        quantiles of `endog` at the probabilities</span>
 <span class="sd">        ``np.linspace(0, 1, len(density))``, with the same plotting positions</span>
 <span class="sd">        as `scipy.stats.mstats.mquantiles` (alphap=0.4, betap=0.4). These are</span>
-<span class="sd">        not the quantiles of the estimated density.</span>
+<span class="sd">        not the quantiles of the estimated density, which `ppf` returns.</span>
+
+<span class="sd">        .. deprecated:: 0.16.0</span>
+
+<span class="sd">           The sample quantiles do not depend on the kernel, the bandwidth</span>
+<span class="sd">           or the weights. After statsmodels 0.18 is released, icdf will</span>
+<span class="sd">           return the quantiles of the estimate at the same probabilities,</span>
+<span class="sd">           the inverse of `cdf`. ``ppf(np.linspace(0, 1, len(density)))``</span>
+<span class="sd">           returns them now.</span>
 <span class="sd">        """</span>
         <span class="n">_checkisfit</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span>
+        <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+            <span class="s2">"icdf returns the sample quantiles of endog, which do not depend "</span>
+            <span class="s2">"on the kernel, the bandwidth or the weights. After statsmodels "</span>
+            <span class="s2">"0.18 is released, it will return the quantiles of the estimate, "</span>
+            <span class="s2">"the inverse of cdf, at the same probabilities. "</span>
+            <span class="s2">"ppf(np.linspace(0, 1, len(density))) returns them now."</span><span class="p">,</span>
+            <span class="ne">FutureWarning</span><span class="p">,</span>
+            <span class="n">stacklevel</span><span class="o">=</span><span class="n">_stacklevel_outside_statsmodels</span><span class="p">(),</span>
+        <span class="p">)</span>
         <span class="n">gridsize</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">density</span><span class="p">)</span>
 
         <span class="n">endog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">_in_clip</span><span class="p">]</span>
         <span class="k">return</span> <span class="n">_mquantiles</span><span class="p">(</span><span class="n">endog</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">gridsize</span><span class="p">))</span></div>
 
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_invert_grid_cdf</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">target</span><span class="p">,</span> <span class="n">interval</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Invert an interpolation of the cdf on the grid.</span>
+
+<span class="sd">        Returns the roots of the polynomial of degree 7 through the cdf at 8</span>
+<span class="sd">        consecutive points of support, whether they are in the interval</span>
+<span class="sd">        ``support[interval], support[interval + 1]``, and whether they are</span>
+<span class="sd">        quantiles.</span>
+
+<span class="sd">        For the Gaussian kernel, the polynomial differs from the cdf by at</span>
+<span class="sd">        most ``|prod(u - k)| * (step / h)**8 / 8! * max|phi_7|``, where u is</span>
+<span class="sd">        the position in grid steps from the first of the points, k = 0, ...,</span>
+<span class="sd">        7, h the bandwidth and max|phi_7| &lt; 14.18 the largest absolute</span>
+<span class="sd">        seventh derivative of the standard normal density. A root is a</span>
+<span class="sd">        quantile where this bound and the residual are within the tolerance</span>
+<span class="sd">        of ppf. The cdf of the other kernels has kinks, so that the roots are</span>
+<span class="sd">        only starting points.</span>
+<span class="sd">        """</span>
+        <span class="n">support</span><span class="p">,</span> <span class="n">grid_cdf</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">support</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">cdf</span>
+        <span class="n">h</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">kernel</span><span class="o">.</span><span class="n">h</span>
+        <span class="n">step</span> <span class="o">=</span> <span class="n">support</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">support</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="n">first</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">interval</span> <span class="o">-</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">support</span><span class="p">)</span> <span class="o">-</span> <span class="mi">8</span><span class="p">)</span>
+        <span class="n">values</span> <span class="o">=</span> <span class="n">grid_cdf</span><span class="p">[</span><span class="n">first</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">8</span><span class="p">)]</span>
+        <span class="c1"># forward differences of orders 0, ..., 7 at the first point</span>
+        <span class="n">differences</span> <span class="o">=</span> <span class="p">[</span><span class="n">values</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]]</span>
+        <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">7</span><span class="p">):</span>
+            <span class="n">values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+            <span class="n">differences</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">values</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">])</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">polynomial</span><span class="p">(</span><span class="n">u</span><span class="p">):</span>
+            <span class="n">value</span><span class="p">,</span> <span class="n">slope</span> <span class="o">=</span> <span class="n">differences</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">copy</span><span class="p">(),</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros_like</span><span class="p">(</span><span class="n">u</span><span class="p">)</span>
+            <span class="n">coef</span><span class="p">,</span> <span class="n">dcoef</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones_like</span><span class="p">(</span><span class="n">u</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros_like</span><span class="p">(</span><span class="n">u</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">8</span><span class="p">):</span>
+                <span class="n">dcoef</span> <span class="o">=</span> <span class="p">(</span><span class="n">dcoef</span> <span class="o">*</span> <span class="p">(</span><span class="n">u</span> <span class="o">-</span> <span class="n">k</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">+</span> <span class="n">coef</span><span class="p">)</span> <span class="o">/</span> <span class="n">k</span>
+                <span class="n">coef</span> <span class="o">=</span> <span class="n">coef</span> <span class="o">*</span> <span class="p">(</span><span class="n">u</span> <span class="o">-</span> <span class="n">k</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">/</span> <span class="n">k</span>
+                <span class="n">value</span> <span class="o">+=</span> <span class="n">coef</span> <span class="o">*</span> <span class="n">differences</span><span class="p">[</span><span class="n">k</span><span class="p">]</span>
+                <span class="n">slope</span> <span class="o">+=</span> <span class="n">dcoef</span> <span class="o">*</span> <span class="n">differences</span><span class="p">[</span><span class="n">k</span><span class="p">]</span>
+            <span class="k">return</span> <span class="n">value</span><span class="p">,</span> <span class="n">slope</span>
+
+        <span class="n">low</span> <span class="o">=</span> <span class="p">(</span><span class="n">interval</span> <span class="o">-</span> <span class="n">first</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span>
+        <span class="n">cdf_low</span> <span class="o">=</span> <span class="n">grid_cdf</span><span class="p">[</span><span class="n">interval</span><span class="p">]</span>
+        <span class="n">u</span> <span class="o">=</span> <span class="n">low</span> <span class="o">+</span> <span class="p">(</span><span class="n">target</span> <span class="o">-</span> <span class="n">cdf_low</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">grid_cdf</span><span class="p">[</span><span class="n">interval</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">cdf_low</span><span class="p">)</span>
+        <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+            <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">5</span><span class="p">):</span>
+                <span class="n">value</span><span class="p">,</span> <span class="n">slope</span> <span class="o">=</span> <span class="n">polynomial</span><span class="p">(</span><span class="n">u</span><span class="p">)</span>
+                <span class="n">u</span> <span class="o">=</span> <span class="n">u</span> <span class="o">-</span> <span class="p">(</span><span class="n">value</span> <span class="o">-</span> <span class="n">target</span><span class="p">)</span> <span class="o">/</span> <span class="n">slope</span>
+            <span class="n">value</span><span class="p">,</span> <span class="n">slope</span> <span class="o">=</span> <span class="n">polynomial</span><span class="p">(</span><span class="n">u</span><span class="p">)</span>
+        <span class="n">within</span> <span class="o">=</span> <span class="p">(</span><span class="n">u</span> <span class="o">&gt;=</span> <span class="n">low</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">u</span> <span class="o">&lt;=</span> <span class="n">low</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">slope</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
+        <span class="c1"># from the nearest points of support, since the difference of two of</span>
+        <span class="c1"># them is the step only up to a rounding error of the points</span>
+        <span class="n">roots</span> <span class="o">=</span> <span class="n">support</span><span class="p">[</span><span class="n">interval</span><span class="p">]</span> <span class="o">+</span> <span class="p">(</span><span class="n">u</span> <span class="o">-</span> <span class="n">low</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span>
+            <span class="n">support</span><span class="p">[</span><span class="n">interval</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">support</span><span class="p">[</span><span class="n">interval</span><span class="p">]</span>
+        <span class="p">)</span>
+        <span class="k">if</span> <span class="nb">type</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">kernel</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="n">kernels</span><span class="o">.</span><span class="n">Gaussian</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">roots</span><span class="p">,</span> <span class="n">within</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros_like</span><span class="p">(</span><span class="n">within</span><span class="p">)</span>
+        <span class="n">omega</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">prod</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">u</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">8</span><span class="p">)),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="n">bound</span> <span class="o">=</span> <span class="n">omega</span> <span class="o">*</span> <span class="p">(</span><span class="n">step</span> <span class="o">/</span> <span class="n">h</span><span class="p">)</span> <span class="o">**</span> <span class="mi">8</span> <span class="o">/</span> <span class="mf">40320.0</span> <span class="o">*</span> <span class="n">_GAUSSIAN_D7</span>
+        <span class="c1"># The cdf values are within about a rounding error of the cdf, at</span>
+        <span class="c1"># most eps times the last of them. The interpolation amplifies errors</span>
+        <span class="c1"># of the values by at most its Lebesgue constant, the largest sum of</span>
+        <span class="c1"># the absolute values of the Lagrange basis polynomials, which is</span>
+        <span class="c1"># 1.49 between the middle two of the 8 points and 6.93 between the</span>
+        <span class="c1"># first or the last two. The differences of the values are smaller</span>
+        <span class="c1"># than the values, and so are the rounding errors of the differences.</span>
+        <span class="n">rounding</span> <span class="o">=</span> <span class="mi">8</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span> <span class="o">*</span> <span class="n">grid_cdf</span><span class="p">[</span><span class="n">first</span> <span class="o">+</span> <span class="mi">7</span><span class="p">]</span>
+        <span class="n">tolerance</span> <span class="o">=</span> <span class="n">_ppf_tolerance</span><span class="p">(</span><span class="n">h</span> <span class="o">*</span> <span class="n">slope</span> <span class="o">/</span> <span class="n">step</span><span class="p">,</span> <span class="n">target</span><span class="p">)</span>
+        <span class="n">error</span> <span class="o">=</span> <span class="n">bound</span> <span class="o">+</span> <span class="n">rounding</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">value</span> <span class="o">-</span> <span class="n">target</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">roots</span><span class="p">,</span> <span class="n">within</span><span class="p">,</span> <span class="n">within</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">error</span> <span class="o">&lt;=</span> <span class="n">tolerance</span><span class="p">)</span>
+
+<div class="viewcode-block" id="KDEUnivariate.ppf">
+<a class="viewcode-back" href="../../../generated/statsmodels.nonparametric.kde.KDEUnivariate.ppf.html#statsmodels.nonparametric.kde.KDEUnivariate.ppf">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">ppf</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">q</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        The quantile function, the inverse of the cdf of the estimate</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        q : array_like</span>
+<span class="sd">            The probabilities, between 0 and 1.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        {float, ndarray}</span>
+<span class="sd">            The quantiles, with the shape of `q`.</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        Will not work if fit has not been called. Requires one of the</span>
+<span class="sd">        built-in kernels.</span>
+
+<span class="sd">        The quantile of a probability q strictly between 0 and 1 is a root of</span>
+<span class="sd">        cdf(x) = q, where the cdf is the weighted sum of the integrated</span>
+<span class="sd">        kernels, as in `cdf`. The root is within about 1e-12 bandwidths, or</span>
+<span class="sd">        the cdf at the root within a few rounding errors of q.</span>
+
+<span class="sd">        The search starts from the root of the polynomial of degree 7 that</span>
+<span class="sd">        interpolates `cdf` at 8 points of `support` around q, or from the</span>
+<span class="sd">        linear interpolation with fewer than 8 points. For the Gaussian</span>
+<span class="sd">        kernel, this root is the quantile where a bound of the error of the</span>
+<span class="sd">        interpolation is within the tolerance, as it is on the default grid.</span>
+<span class="sd">        Otherwise Newton steps on the cdf, with the density as the</span>
+<span class="sd">        derivative, refine the start. A step is the last where a bound of the</span>
+<span class="sd">        error of the cdf after it, from the largest slope of the kernel, is</span>
+<span class="sd">        within the tolerance. Where a Newton step leaves the interval of</span>
+<span class="sd">        `support` that encloses the root, where the density is 0, or where</span>
+<span class="sd">        three steps do not converge, Brent's method finds the root in that</span>
+<span class="sd">        interval. Where the cdf is q on an interval, between groups of</span>
+<span class="sd">        observations that are further apart than the support of the kernel,</span>
+<span class="sd">        the quantile is a point of that interval.</span>
+
+<span class="sd">        As for the continuous distributions in `scipy.stats`, the quantiles</span>
+<span class="sd">        of 0 and 1 are the ends of the support of the estimate: the lowest</span>
+<span class="sd">        and the highest observation with a positive weight, minus and plus</span>
+<span class="sd">        the bandwidth times the half width of the kernel, or -inf and inf</span>
+<span class="sd">        for the Gaussian kernel.</span>
+
+<span class="sd">        Unlike `icdf`, the quantiles depend on the kernel, the bandwidth</span>
+<span class="sd">        and the weights.</span>
+
+<span class="sd">        .. versionadded:: 0.16.0</span>
+<span class="sd">        """</span>
+        <span class="n">_checkisfit</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span>
+        <span class="n">q</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="n">q</span><span class="p">,</span> <span class="s2">"q"</span><span class="p">,</span> <span class="n">mindim</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">((</span><span class="n">q</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">q</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">)):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"q must be between 0 and 1"</span><span class="p">)</span>
+        <span class="n">kern</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">kernel</span>
+        <span class="k">if</span> <span class="n">_kernel_cdf</span><span class="p">(</span><span class="n">kern</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s2">"ppf requires one of the built-in kernels"</span><span class="p">)</span>
+        <span class="n">endog</span><span class="p">,</span> <span class="n">mass</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_probability_sample</span>
+        <span class="n">positive</span> <span class="o">=</span> <span class="n">endog</span><span class="p">[</span><span class="n">mass</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">kern</span><span class="o">.</span><span class="n">domain</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">lower</span><span class="p">,</span> <span class="n">upper</span> <span class="o">=</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">inf</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">lower</span> <span class="o">=</span> <span class="n">positive</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">+</span> <span class="n">kern</span><span class="o">.</span><span class="n">domain</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">*</span> <span class="n">kern</span><span class="o">.</span><span class="n">h</span>
+            <span class="n">upper</span> <span class="o">=</span> <span class="n">positive</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="n">kern</span><span class="o">.</span><span class="n">domain</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">*</span> <span class="n">kern</span><span class="o">.</span><span class="n">h</span>
+        <span class="n">prob</span> <span class="o">=</span> <span class="n">q</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">)</span>
+        <span class="n">quantiles</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">prob</span> <span class="o">==</span> <span class="mi">0</span><span class="p">,</span> <span class="n">lower</span><span class="p">,</span> <span class="n">upper</span><span class="p">)</span>
+        <span class="n">inner</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">((</span><span class="n">prob</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">prob</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">))</span>
+        <span class="k">if</span> <span class="n">inner</span><span class="o">.</span><span class="n">size</span><span class="p">:</span>
+            <span class="c1"># The cdf is relative to the total mass, which can differ from 1</span>
+            <span class="c1"># by a rounding error, so that every probability below 1 has a</span>
+            <span class="c1"># root.</span>
+            <span class="n">target</span> <span class="o">=</span> <span class="n">prob</span><span class="p">[</span><span class="n">inner</span><span class="p">]</span>
+            <span class="n">quantiles</span><span class="p">[</span><span class="n">inner</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_invert_cdf</span><span class="p">(</span><span class="n">target</span><span class="p">,</span> <span class="n">positive</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">positive</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+        <span class="c1"># Newton steps and brentq can stop within their tolerance outside</span>
+        <span class="c1"># the support. clip returns a scalar for a 0-d q.</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">quantiles</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">q</span><span class="o">.</span><span class="n">shape</span><span class="p">),</span> <span class="n">lower</span><span class="p">,</span> <span class="n">upper</span><span class="p">)</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_invert_cdf</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">target</span><span class="p">,</span> <span class="n">lowest</span><span class="p">,</span> <span class="n">highest</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Points where the cdf is target, between 0 and 1."""</span>
+        <span class="n">h</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">kernel</span><span class="o">.</span><span class="n">h</span>
+        <span class="n">support</span><span class="p">,</span> <span class="n">grid_cdf</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">support</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">cdf</span>
+        <span class="n">gridsize</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">support</span><span class="p">)</span>
+        <span class="c1"># a bandwidth beyond the reach of the kernels, so that rounding cannot</span>
+        <span class="c1"># put an observation within it</span>
+        <span class="n">reach</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_window_reach</span><span class="p">()</span>
+        <span class="n">below</span><span class="p">,</span> <span class="n">above</span> <span class="o">=</span> <span class="n">lowest</span> <span class="o">-</span> <span class="n">reach</span> <span class="o">-</span> <span class="n">h</span><span class="p">,</span> <span class="n">highest</span> <span class="o">+</span> <span class="n">reach</span> <span class="o">+</span> <span class="n">h</span>
+        <span class="c1"># the first point of support with a cdf of at least target</span>
+        <span class="n">j</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">searchsorted</span><span class="p">(</span><span class="n">grid_cdf</span><span class="p">,</span> <span class="n">target</span><span class="p">)</span>
+        <span class="n">left</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">j</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">,</span> <span class="n">support</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="n">j</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">)],</span> <span class="n">below</span><span class="p">)</span>
+        <span class="n">right</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">j</span> <span class="o">&lt;</span> <span class="n">gridsize</span><span class="p">,</span> <span class="n">support</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">minimum</span><span class="p">(</span><span class="n">j</span><span class="p">,</span> <span class="n">gridsize</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)],</span> <span class="n">above</span><span class="p">)</span>
+        <span class="n">cdf_left</span> <span class="o">=</span> <span class="n">grid_cdf</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="n">j</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">)]</span>
+        <span class="n">cdf_right</span> <span class="o">=</span> <span class="n">grid_cdf</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">minimum</span><span class="p">(</span><span class="n">j</span><span class="p">,</span> <span class="n">gridsize</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)]</span>
+        <span class="c1"># inside the grid, cdf_left &lt; target &lt;= cdf_right</span>
+        <span class="n">inside</span> <span class="o">=</span> <span class="p">(</span><span class="n">j</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">j</span> <span class="o">&lt;</span> <span class="n">gridsize</span><span class="p">)</span>
+        <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+            <span class="n">fraction</span> <span class="o">=</span> <span class="p">(</span><span class="n">target</span> <span class="o">-</span> <span class="n">cdf_left</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">cdf_right</span> <span class="o">-</span> <span class="n">cdf_left</span><span class="p">)</span>
+        <span class="n">x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">inside</span><span class="p">,</span> <span class="n">left</span> <span class="o">+</span> <span class="n">fraction</span> <span class="o">*</span> <span class="p">(</span><span class="n">right</span> <span class="o">-</span> <span class="n">left</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">j</span><span class="p">,</span> <span class="n">left</span><span class="p">,</span> <span class="n">right</span><span class="p">))</span>
+
+        <span class="n">done</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">target</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">bool</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">gridsize</span> <span class="o">&gt;=</span> <span class="mi">8</span><span class="p">:</span>
+            <span class="n">idx</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">(</span><span class="n">inside</span><span class="p">)</span>
+            <span class="n">roots</span><span class="p">,</span> <span class="n">within</span><span class="p">,</span> <span class="n">accept</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_invert_grid_cdf</span><span class="p">(</span><span class="n">target</span><span class="p">[</span><span class="n">idx</span><span class="p">],</span> <span class="n">j</span><span class="p">[</span><span class="n">idx</span><span class="p">]</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
+            <span class="n">x</span><span class="p">[</span><span class="n">idx</span><span class="p">[</span><span class="n">within</span><span class="p">]]</span> <span class="o">=</span> <span class="n">roots</span><span class="p">[</span><span class="n">within</span><span class="p">]</span>
+            <span class="n">done</span><span class="p">[</span><span class="n">idx</span><span class="p">[</span><span class="n">accept</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">True</span>
+
+        <span class="c1"># Newton steps that stay inside the interval that encloses the root.</span>
+        <span class="c1"># By Taylor's theorem, the cdf after a step of size d differs from</span>
+        <span class="c1"># the target by at most lipschitz * d**2 / 2, where lipschitz bounds</span>
+        <span class="c1"># the slope of the density.</span>
+        <span class="n">lipschitz</span> <span class="o">=</span> <span class="n">_KERNEL_SLOPE</span><span class="p">[</span><span class="nb">type</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">kernel</span><span class="p">)]</span> <span class="o">/</span> <span class="n">h</span><span class="o">**</span><span class="mi">2</span>
+        <span class="n">todo</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">(</span><span class="o">~</span><span class="n">done</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">3</span><span class="p">):</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">todo</span><span class="o">.</span><span class="n">size</span><span class="p">:</span>
+                <span class="k">break</span>
+            <span class="n">cdf</span><span class="p">,</span> <span class="n">density</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_kernel_sums</span><span class="p">(</span><span class="n">x</span><span class="p">[</span><span class="n">todo</span><span class="p">],</span> <span class="n">density</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="n">residual</span> <span class="o">=</span> <span class="n">cdf</span> <span class="o">-</span> <span class="n">target</span><span class="p">[</span><span class="n">todo</span><span class="p">]</span>
+            <span class="n">tolerance</span> <span class="o">=</span> <span class="n">_ppf_tolerance</span><span class="p">(</span><span class="n">h</span> <span class="o">*</span> <span class="n">density</span><span class="p">,</span> <span class="n">target</span><span class="p">[</span><span class="n">todo</span><span class="p">])</span>
+            <span class="n">converged</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">residual</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="n">tolerance</span>
+            <span class="n">done</span><span class="p">[</span><span class="n">todo</span><span class="p">[</span><span class="n">converged</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">True</span>
+            <span class="n">left</span><span class="p">[</span><span class="n">todo</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">residual</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">,</span> <span class="n">x</span><span class="p">[</span><span class="n">todo</span><span class="p">],</span> <span class="n">left</span><span class="p">[</span><span class="n">todo</span><span class="p">])</span>
+            <span class="n">right</span><span class="p">[</span><span class="n">todo</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">residual</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">,</span> <span class="n">x</span><span class="p">[</span><span class="n">todo</span><span class="p">],</span> <span class="n">right</span><span class="p">[</span><span class="n">todo</span><span class="p">])</span>
+            <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+                <span class="n">step</span> <span class="o">=</span> <span class="n">residual</span> <span class="o">/</span> <span class="n">density</span>
+                <span class="n">settled</span> <span class="o">=</span> <span class="mf">0.5</span> <span class="o">*</span> <span class="n">lipschitz</span> <span class="o">*</span> <span class="n">step</span><span class="o">**</span><span class="mi">2</span> <span class="o">&lt;=</span> <span class="n">tolerance</span>
+            <span class="n">newton</span> <span class="o">=</span> <span class="n">x</span><span class="p">[</span><span class="n">todo</span><span class="p">]</span> <span class="o">-</span> <span class="n">step</span>
+            <span class="n">keep</span> <span class="o">=</span> <span class="o">~</span><span class="n">converged</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">newton</span> <span class="o">&gt;</span> <span class="n">left</span><span class="p">[</span><span class="n">todo</span><span class="p">])</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">newton</span> <span class="o">&lt;</span> <span class="n">right</span><span class="p">[</span><span class="n">todo</span><span class="p">])</span>
+            <span class="n">x</span><span class="p">[</span><span class="n">todo</span><span class="p">[</span><span class="n">keep</span><span class="p">]]</span> <span class="o">=</span> <span class="n">newton</span><span class="p">[</span><span class="n">keep</span><span class="p">]</span>
+            <span class="n">done</span><span class="p">[</span><span class="n">todo</span><span class="p">[</span><span class="n">keep</span> <span class="o">&amp;</span> <span class="n">settled</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">True</span>
+            <span class="n">todo</span> <span class="o">=</span> <span class="n">todo</span><span class="p">[</span><span class="n">keep</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">settled</span><span class="p">]</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">excess</span><span class="p">(</span><span class="n">point</span><span class="p">,</span> <span class="n">level</span><span class="p">):</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_kernel_sums</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">point</span><span class="p">]))[</span><span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="n">level</span>
+
+        <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">(</span><span class="o">~</span><span class="n">done</span><span class="p">):</span>
+            <span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="o">=</span> <span class="n">left</span><span class="p">[</span><span class="n">i</span><span class="p">],</span> <span class="n">right</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
+            <span class="c1"># the interval from the grid can miss the root by a rounding error</span>
+            <span class="k">if</span> <span class="n">excess</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">target</span><span class="p">[</span><span class="n">i</span><span class="p">])</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="n">a</span> <span class="o">=</span> <span class="n">below</span>
+            <span class="k">if</span> <span class="n">excess</span><span class="p">(</span><span class="n">b</span><span class="p">,</span> <span class="n">target</span><span class="p">[</span><span class="n">i</span><span class="p">])</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="n">b</span> <span class="o">=</span> <span class="n">above</span>
+            <span class="n">x</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="n">excess</span><span class="p">,</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">args</span><span class="o">=</span><span class="p">(</span><span class="n">target</span><span class="p">[</span><span class="n">i</span><span class="p">],),</span> <span class="n">xtol</span><span class="o">=</span><span class="mf">1e-12</span> <span class="o">*</span> <span class="n">h</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">x</span>
 
 <div class="viewcode-block" id="KDEUnivariate.evaluate">
 <a class="viewcode-back" href="../../../generated/statsmodels.nonparametric.kde.KDEUnivariate.evaluate.html#statsmodels.nonparametric.kde.KDEUnivariate.evaluate">[docs]</a>
