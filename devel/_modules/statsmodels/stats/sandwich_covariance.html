@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.stats.sandwich_covariance &#8212; statsmodels 0.16.0 (+6333)</title>
+    <title>statsmodels.stats.sandwich_covariance &#8212; statsmodels 0.16.0 (+6337)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+6333)" />
+  <meta name="docsearch:version" content="0.16.0 (+6337)" />
     <meta name="docbuild:last-update" content="Dec 15, 2026"/>
   
     
@@ -998,14 +998,29 @@
 <span class="sd">    hessian_inv : ndarray</span>
 <span class="sd">        The inverse Hessian, or an equivalent normalized covariance, used</span>
 <span class="sd">        as the bread of the sandwich.</span>
+<span class="sd">    df_resid : float</span>
+<span class="sd">        The residual degrees of freedom used in the small sample correction</span>
+<span class="sd">        factor. This is ``results.df_resid``, if the results instance defines</span>
+<span class="sd">        it, but at most ``nobs - k_params``, where ``k_params`` is the number</span>
+<span class="sd">        of moment conditions in ``xu``. Reducing ``df_resid``, e.g. to</span>
+<span class="sd">        account for absorbed fixed effects, therefore increases the</span>
+<span class="sd">        correction, GH 9253, while models with additional parameters, e.g.</span>
+<span class="sd">        the dispersion parameter of ``NegativeBinomial``, keep the</span>
+<span class="sd">        ``nobs - k_params`` based correction. The tuple form and models</span>
+<span class="sd">        fitted with frequency weights also use ``nobs - k_params``.</span>
 <span class="sd">    """</span>
 
+    <span class="n">df_resid</span> <span class="o">=</span> <span class="kc">None</span>
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">):</span>
         <span class="c1"># assume we have jac and hessian_inv</span>
         <span class="n">jac</span><span class="p">,</span> <span class="n">hessian_inv</span> <span class="o">=</span> <span class="n">results</span>
         <span class="n">xu</span> <span class="o">=</span> <span class="n">jac</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">jac</span><span class="p">)</span>
         <span class="n">hessian_inv</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">hessian_inv</span><span class="p">)</span>
     <span class="k">elif</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="s2">"model"</span><span class="p">):</span>
+        <span class="c1"># GLM bases df_resid on the sum of frequency weights. The correction</span>
+        <span class="c1"># counts rows, so rescaling the weights must not change it.</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">results</span><span class="o">.</span><span class="n">model</span><span class="p">,</span> <span class="s2">"_has_freq_weights"</span><span class="p">,</span> <span class="kc">False</span><span class="p">):</span>
+            <span class="n">df_resid</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="s2">"df_resid"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
         <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="s2">"_results"</span><span class="p">):</span>
             <span class="c1"># remove wrapper</span>
             <span class="n">results</span> <span class="o">=</span> <span class="n">results</span><span class="o">.</span><span class="n">_results</span>
@@ -1033,7 +1048,17 @@
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"need either tuple of (jac, hessian_inv) or results "</span>
                          <span class="s2">"instance"</span><span class="p">)</span>
 
-    <span class="k">return</span> <span class="n">xu</span><span class="p">,</span> <span class="n">hessian_inv</span>
+    <span class="k">if</span> <span class="n">df_resid</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">df_resid</span> <span class="o">=</span> <span class="n">xu</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="n">xu</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="c1"># results.df_resid is larger than nobs - k_params for models with</span>
+        <span class="c1"># additional parameters, e.g. the dispersion parameter of</span>
+        <span class="c1"># NegativeBinomial, or for rank deficient designs. In those cases the</span>
+        <span class="c1"># number of moment conditions in xu is the relevant number of</span>
+        <span class="c1"># parameters for the exactly identified sandwich.</span>
+        <span class="n">df_resid</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">df_resid</span><span class="p">,</span> <span class="n">xu</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="n">xu</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
+
+    <span class="k">return</span> <span class="n">xu</span><span class="p">,</span> <span class="n">hessian_inv</span><span class="p">,</span> <span class="n">df_resid</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_HCCM1</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="n">scale</span><span class="p">):</span>
@@ -1420,7 +1445,12 @@
 <span class="sd">        integers, e.g. strings, are recoded to integers. A single column,</span>
 <span class="sd">        with shape (nobs, 1), is used as the 1-d array of labels.</span>
 <span class="sd">    use_correction : bool, optional</span>
-<span class="sd">       If true (default), then the small sample correction factor is used.</span>
+<span class="sd">        If True (default), apply the small sample correction.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+<span class="sd">           The CRV1 correction uses ``nobs - k_params`` unless</span>
+<span class="sd">           ``results.df_resid`` is smaller. With frequency weights it</span>
+<span class="sd">           always uses ``nobs - k_params``.</span>
 <span class="sd">    crv_type : {"cluster", "cluster-crv3", "cluster-jk"}, optional</span>
 <span class="sd">       If 'cluster' (default), compute a CRV1 robust variance covariance matrix.</span>
 <span class="sd">       If 'cluster-crv3', compute a CRV3 robust variance covariance matrix.</span>
@@ -1445,7 +1475,7 @@
     <span class="p">)</span>
     <span class="c1"># TODO: currently used version of groupsums requires 2d resid</span>
 
-    <span class="n">xu</span><span class="p">,</span> <span class="n">hessian_inv</span> <span class="o">=</span> <span class="n">_get_sandwich_arrays</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="n">cov_type</span><span class="o">=</span><span class="s2">"clu"</span><span class="p">)</span>
+    <span class="n">xu</span><span class="p">,</span> <span class="n">hessian_inv</span><span class="p">,</span> <span class="n">df_resid</span> <span class="o">=</span> <span class="n">_get_sandwich_arrays</span><span class="p">(</span><span class="n">results</span><span class="p">,</span> <span class="n">cov_type</span><span class="o">=</span><span class="s2">"clu"</span><span class="p">)</span>
 
     <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">group</span><span class="p">)</span> <span class="o">==</span> <span class="mi">2</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">shape</span><span class="p">(</span><span class="n">group</span><span class="p">)[</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
         <span class="c1"># a single column of labels; the jackknife needs a 1-d group</span>
@@ -1454,7 +1484,7 @@
         <span class="n">clusters</span><span class="p">,</span> <span class="n">group</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="n">group</span><span class="p">,</span> <span class="n">return_inverse</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
     <span class="k">else</span><span class="p">:</span>
         <span class="n">clusters</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="n">group</span><span class="p">)</span>
-    <span class="n">nobs</span><span class="p">,</span> <span class="n">k_params</span> <span class="o">=</span> <span class="n">xu</span><span class="o">.</span><span class="n">shape</span>
+    <span class="n">nobs</span> <span class="o">=</span> <span class="n">xu</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
     <span class="n">n_groups</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">clusters</span><span class="p">)</span>  <span class="c1"># replace with stored group attributes if available</span>
     <span class="k">if</span> <span class="n">n_groups</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
@@ -1469,7 +1499,7 @@
 
         <span class="k">if</span> <span class="n">use_correction</span><span class="p">:</span>
             <span class="n">cov_c</span> <span class="o">*=</span> <span class="p">(</span>
-                <span class="n">n_groups</span> <span class="o">/</span> <span class="p">(</span><span class="n">n_groups</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">)</span> <span class="o">*</span> <span class="p">((</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">)</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="n">k_params</span><span class="p">))</span>
+                <span class="n">n_groups</span> <span class="o">/</span> <span class="p">(</span><span class="n">n_groups</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">)</span> <span class="o">*</span> <span class="p">((</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">)</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">df_resid</span><span class="p">))</span>
             <span class="p">)</span>
     <span class="k">else</span><span class="p">:</span>
         <span class="k">if</span> <span class="n">crv_type</span> <span class="o">==</span> <span class="s2">"cluster-crv3"</span><span class="p">:</span>
@@ -1595,7 +1625,12 @@
 <span class="sd">       result of a regression, uses results.model.exog and results.resid</span>
 <span class="sd">       TODO: this should use wexog instead</span>
 <span class="sd">    use_correction : bool, optional</span>
-<span class="sd">       If true (default), then a small sample correction factor is used.</span>
+<span class="sd">        If True (default), apply the small sample correction.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+<span class="sd">           The correction uses ``nobs - k_params`` unless</span>
+<span class="sd">           ``results.df_resid`` is smaller. With frequency weights it</span>
+<span class="sd">           always uses ``nobs - k_params``.</span>
 
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
@@ -1604,9 +1639,9 @@
 
 <span class="sd">    Notes</span>
 <span class="sd">    -----</span>
-<span class="sd">    With ``use_correction=False`` this produces the same result as cov_hc0.</span>
-<span class="sd">    The default small sample correction multiplies it by</span>
-<span class="sd">    ``nobs / (nobs - k_params)``, which gives cov_hc1 for OLS.</span>
+<span class="sd">    For OLS, ``use_correction=False`` gives the same result as ``cov_hc0``.</span>
+<span class="sd">    The default correction multiplies this covariance by ``nobs`` divided</span>
+<span class="sd">    by the residual degrees of freedom described above.</span>
 
 <span class="sd">    verified (against LinearRegressionResults and Peterson)</span>
 
@@ -1616,14 +1651,14 @@
 <span class="sd">        with small sample corrections</span>
 
 <span class="sd">    """</span>
-    <span class="n">xu</span><span class="p">,</span> <span class="n">hessian_inv</span> <span class="o">=</span> <span class="n">_get_sandwich_arrays</span><span class="p">(</span><span class="n">results</span><span class="p">)</span>
+    <span class="n">xu</span><span class="p">,</span> <span class="n">hessian_inv</span><span class="p">,</span> <span class="n">df_resid</span> <span class="o">=</span> <span class="n">_get_sandwich_arrays</span><span class="p">(</span><span class="n">results</span><span class="p">)</span>
     <span class="n">sigma</span> <span class="o">=</span> <span class="n">S_white_simple</span><span class="p">(</span><span class="n">xu</span><span class="p">)</span>
 
     <span class="n">cov_w</span> <span class="o">=</span> <span class="n">_HCCM2</span><span class="p">(</span><span class="n">hessian_inv</span><span class="p">,</span> <span class="n">sigma</span><span class="p">)</span>  <span class="c1"># add bread to sandwich</span>
 
     <span class="k">if</span> <span class="n">use_correction</span><span class="p">:</span>
-        <span class="n">nobs</span><span class="p">,</span> <span class="n">k_params</span> <span class="o">=</span> <span class="n">xu</span><span class="o">.</span><span class="n">shape</span>
-        <span class="n">cov_w</span> <span class="o">*=</span> <span class="n">nobs</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="n">k_params</span><span class="p">)</span>
+        <span class="n">nobs</span> <span class="o">=</span> <span class="n">xu</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="n">cov_w</span> <span class="o">*=</span> <span class="n">nobs</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">df_resid</span><span class="p">)</span>
 
     <span class="k">return</span> <span class="n">cov_w</span></div>
 
@@ -1650,7 +1685,12 @@
 <span class="sd">        weights_func is called with nlags as argument to get the kernel</span>
 <span class="sd">        weights. default are Bartlett weights</span>
 <span class="sd">    use_correction : bool, optional</span>
-<span class="sd">        If true (default), then a small sample correction factor is used.</span>
+<span class="sd">        If True (default), apply the small sample correction.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+<span class="sd">           The correction uses ``nobs - k_params`` unless</span>
+<span class="sd">           ``results.df_resid`` is smaller. With frequency weights it</span>
+<span class="sd">           always uses ``nobs - k_params``.</span>
 
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
@@ -1665,14 +1705,14 @@
 <span class="sd">    options might change when other kernels besides Bartlett are available.</span>
 
 <span class="sd">    """</span>
-    <span class="n">xu</span><span class="p">,</span> <span class="n">hessian_inv</span> <span class="o">=</span> <span class="n">_get_sandwich_arrays</span><span class="p">(</span><span class="n">results</span><span class="p">)</span>
+    <span class="n">xu</span><span class="p">,</span> <span class="n">hessian_inv</span><span class="p">,</span> <span class="n">df_resid</span> <span class="o">=</span> <span class="n">_get_sandwich_arrays</span><span class="p">(</span><span class="n">results</span><span class="p">)</span>
     <span class="n">sigma</span> <span class="o">=</span> <span class="n">S_hac_simple</span><span class="p">(</span><span class="n">xu</span><span class="p">,</span> <span class="n">nlags</span><span class="o">=</span><span class="n">nlags</span><span class="p">,</span> <span class="n">weights_func</span><span class="o">=</span><span class="n">weights_func</span><span class="p">)</span>
 
     <span class="n">cov_hac</span> <span class="o">=</span> <span class="n">_HCCM2</span><span class="p">(</span><span class="n">hessian_inv</span><span class="p">,</span> <span class="n">sigma</span><span class="p">)</span>
 
     <span class="k">if</span> <span class="n">use_correction</span><span class="p">:</span>
-        <span class="n">nobs</span><span class="p">,</span> <span class="n">k_params</span> <span class="o">=</span> <span class="n">xu</span><span class="o">.</span><span class="n">shape</span>
-        <span class="n">cov_hac</span> <span class="o">*=</span> <span class="n">nobs</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="n">k_params</span><span class="p">)</span>
+        <span class="n">nobs</span> <span class="o">=</span> <span class="n">xu</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="n">cov_hac</span> <span class="o">*=</span> <span class="n">nobs</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">df_resid</span><span class="p">)</span>
 
     <span class="k">return</span> <span class="n">cov_hac</span>
 
@@ -1789,6 +1829,10 @@
 <span class="sd">        If 'hac' (default), then the same correction as in single time</span>
 <span class="sd">        series, cov_hac is used.</span>
 
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+<span class="sd">           The correction uses ``nobs - k_params`` unless</span>
+<span class="sd">           ``results.df_resid`` is smaller. With frequency weights it</span>
+<span class="sd">           always uses ``nobs - k_params``.</span>
 
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
@@ -1813,18 +1857,18 @@
     <span class="k">else</span><span class="p">:</span>
         <span class="n">weights</span> <span class="o">=</span> <span class="n">weights_func</span><span class="p">(</span><span class="n">nlags</span><span class="p">)</span>
 
-    <span class="n">xu</span><span class="p">,</span> <span class="n">hessian_inv</span> <span class="o">=</span> <span class="n">_get_sandwich_arrays</span><span class="p">(</span><span class="n">results</span><span class="p">)</span>
+    <span class="n">xu</span><span class="p">,</span> <span class="n">hessian_inv</span><span class="p">,</span> <span class="n">df_resid</span> <span class="o">=</span> <span class="n">_get_sandwich_arrays</span><span class="p">(</span><span class="n">results</span><span class="p">)</span>
 
     <span class="n">S_hac</span> <span class="o">=</span> <span class="n">S_nw_panel</span><span class="p">(</span><span class="n">xu</span><span class="p">,</span> <span class="n">weights</span><span class="p">,</span> <span class="n">groupidx</span><span class="p">)</span>
     <span class="n">cov_hac</span> <span class="o">=</span> <span class="n">_HCCM2</span><span class="p">(</span><span class="n">hessian_inv</span><span class="p">,</span> <span class="n">S_hac</span><span class="p">)</span>
     <span class="k">if</span> <span class="n">use_correction</span><span class="p">:</span>
-        <span class="n">nobs</span><span class="p">,</span> <span class="n">k_params</span> <span class="o">=</span> <span class="n">xu</span><span class="o">.</span><span class="n">shape</span>
+        <span class="n">nobs</span> <span class="o">=</span> <span class="n">xu</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
         <span class="k">if</span> <span class="n">use_correction</span> <span class="o">==</span> <span class="s2">"hac"</span><span class="p">:</span>
-            <span class="n">cov_hac</span> <span class="o">*=</span> <span class="n">nobs</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="n">k_params</span><span class="p">)</span>
+            <span class="n">cov_hac</span> <span class="o">*=</span> <span class="n">nobs</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">df_resid</span><span class="p">)</span>
         <span class="k">elif</span> <span class="n">use_correction</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"c"</span><span class="p">,</span> <span class="s2">"clu"</span><span class="p">,</span> <span class="s2">"cluster"</span><span class="p">]:</span>
             <span class="n">n_groups</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">groupidx</span><span class="p">)</span>
             <span class="n">cov_hac</span> <span class="o">*=</span> <span class="n">n_groups</span> <span class="o">/</span> <span class="p">(</span><span class="n">n_groups</span> <span class="o">-</span> <span class="mf">1.</span><span class="p">)</span>
-            <span class="n">cov_hac</span> <span class="o">*=</span> <span class="p">((</span><span class="n">nobs</span><span class="o">-</span><span class="mf">1.</span><span class="p">)</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="n">k_params</span><span class="p">))</span>
+            <span class="n">cov_hac</span> <span class="o">*=</span> <span class="p">((</span><span class="n">nobs</span><span class="o">-</span><span class="mf">1.</span><span class="p">)</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">df_resid</span><span class="p">))</span>
 
     <span class="k">return</span> <span class="n">cov_hac</span></div>
 
@@ -1870,6 +1914,11 @@
 <span class="sd">        If 'cluster', then the same correction as in cov_cluster is</span>
 <span class="sd">        used.</span>
 
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+<span class="sd">           The correction uses ``nobs - k_params`` unless</span>
+<span class="sd">           ``results.df_resid`` is smaller. With frequency weights it</span>
+<span class="sd">           always uses ``nobs - k_params``.</span>
+
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
 <span class="sd">    cov : ndarray, (k_vars, k_vars)</span>
@@ -1898,19 +1947,19 @@
 
 <span class="sd">    """</span>
 
-    <span class="n">xu</span><span class="p">,</span> <span class="n">hessian_inv</span> <span class="o">=</span> <span class="n">_get_sandwich_arrays</span><span class="p">(</span><span class="n">results</span><span class="p">)</span>
+    <span class="n">xu</span><span class="p">,</span> <span class="n">hessian_inv</span><span class="p">,</span> <span class="n">df_resid</span> <span class="o">=</span> <span class="n">_get_sandwich_arrays</span><span class="p">(</span><span class="n">results</span><span class="p">)</span>
 
     <span class="c1"># S_hac = S_nw_panel(xw, weights, groupidx)</span>
     <span class="n">S_hac</span> <span class="o">=</span> <span class="n">S_hac_groupsum</span><span class="p">(</span><span class="n">xu</span><span class="p">,</span> <span class="n">time</span><span class="p">,</span> <span class="n">nlags</span><span class="o">=</span><span class="n">nlags</span><span class="p">,</span> <span class="n">weights_func</span><span class="o">=</span><span class="n">weights_func</span><span class="p">)</span>
     <span class="n">cov_hac</span> <span class="o">=</span> <span class="n">_HCCM2</span><span class="p">(</span><span class="n">hessian_inv</span><span class="p">,</span> <span class="n">S_hac</span><span class="p">)</span>
     <span class="k">if</span> <span class="n">use_correction</span><span class="p">:</span>
-        <span class="n">nobs</span><span class="p">,</span> <span class="n">k_params</span> <span class="o">=</span> <span class="n">xu</span><span class="o">.</span><span class="n">shape</span>
+        <span class="n">nobs</span> <span class="o">=</span> <span class="n">xu</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
         <span class="k">if</span> <span class="n">use_correction</span> <span class="o">==</span> <span class="s2">"hac"</span><span class="p">:</span>
-            <span class="n">cov_hac</span> <span class="o">*=</span> <span class="n">nobs</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="n">k_params</span><span class="p">)</span>
+            <span class="n">cov_hac</span> <span class="o">*=</span> <span class="n">nobs</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">df_resid</span><span class="p">)</span>
         <span class="k">elif</span> <span class="n">use_correction</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"c"</span><span class="p">,</span> <span class="s2">"cluster"</span><span class="p">]:</span>
             <span class="n">n_groups</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="n">time</span><span class="p">))</span>
             <span class="n">cov_hac</span> <span class="o">*=</span> <span class="n">n_groups</span> <span class="o">/</span> <span class="p">(</span><span class="n">n_groups</span> <span class="o">-</span> <span class="mf">1.</span><span class="p">)</span>
-            <span class="n">cov_hac</span> <span class="o">*=</span> <span class="p">((</span><span class="n">nobs</span><span class="o">-</span><span class="mf">1.</span><span class="p">)</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="n">k_params</span><span class="p">))</span>
+            <span class="n">cov_hac</span> <span class="o">*=</span> <span class="p">((</span><span class="n">nobs</span><span class="o">-</span><span class="mf">1.</span><span class="p">)</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">df_resid</span><span class="p">))</span>
 
     <span class="k">return</span> <span class="n">cov_hac</span></div>
 
