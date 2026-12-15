@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.stats.rates &#8212; statsmodels 0.16.0 (+6085)</title>
+    <title>statsmodels.stats.rates &#8212; statsmodels 0.16.0 (+6096)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,8 +71,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+6085)" />
-    <meta name="docbuild:last-update" content="Dec 14, 2026"/>
+  <meta name="docsearch:version" content="0.16.0 (+6096)" />
+    <meta name="docbuild:last-update" content="Dec 15, 2026"/>
   
     
     <script src="../../../_static/searchtools.js"></script>
@@ -922,6 +922,11 @@
 <span class="sd">       and excluded the estimate, and for small counts with small ``alpha`` it</span>
 <span class="sd">       excluded rates that the test does not reject.</span>
 
+<span class="sd">    .. versionchanged:: 0.16.0</span>
+<span class="sd">       The "midp-c" limits are found by root finding. Previously a small</span>
+<span class="sd">       count with a small ``alpha`` raised a ``ValueError`` and the limits</span>
+<span class="sd">       were accurate to about 1e-5 only.</span>
+
 <span class="sd">    Todo:</span>
 
 <span class="sd">    - missing dispersion,</span>
@@ -1329,15 +1334,29 @@
         <span class="c1"># solves exp(-nobs * rate) = alpha.</span>
         <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">(</span><span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">alpha</span><span class="p">)</span> <span class="o">/</span> <span class="n">nobs</span><span class="p">)</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">func</span><span class="p">(</span><span class="n">r</span><span class="p">):</span>
-        <span class="n">v</span> <span class="o">=</span> <span class="p">(</span><span class="n">test_poisson</span><span class="p">(</span><span class="n">count</span><span class="p">,</span> <span class="n">nobs</span><span class="p">,</span> <span class="n">value</span><span class="o">=</span><span class="n">r</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">)[</span><span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">alpha</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span>
-        <span class="k">return</span> <span class="n">v</span>
+    <span class="c1"># The limits are the roots of the one-sided p-values, which are monotone</span>
+    <span class="c1"># in the rate: the "larger" p-value increases and the "smaller" p-value</span>
+    <span class="c1"># decreases. The two-sided p-value is twice the smaller of the two, so</span>
+    <span class="c1"># these are also the roots of the two-sided p-value minus alpha.</span>
+    <span class="c1"># The mid-p tails are smaller than the exact tails, so the central exact</span>
+    <span class="c1"># interval at the same alpha brackets both roots. A local minimizer of</span>
+    <span class="c1"># (pvalue - alpha)**2 can step to negative rates, which test_poisson</span>
+    <span class="c1"># rejects, and stops at an absolute tolerance that is coarse for small</span>
+    <span class="c1"># rates.</span>
+    <span class="n">ci_start</span> <span class="o">=</span> <span class="n">confint_poisson</span><span class="p">(</span><span class="n">count</span><span class="p">,</span> <span class="n">nobs</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">method_start</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="n">alpha</span><span class="p">)</span>
+    <span class="n">low_start</span><span class="p">,</span> <span class="n">upp_start</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">ci_start</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span> <span class="nb">float</span><span class="p">(</span><span class="n">ci_start</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
 
-    <span class="n">ci</span> <span class="o">=</span> <span class="n">confint_poisson</span><span class="p">(</span><span class="n">count</span><span class="p">,</span> <span class="n">nobs</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">method_start</span><span class="p">)</span>
-    <span class="n">low</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">fmin</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">ci</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">xtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span> <span class="n">disp</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
-    <span class="n">upp</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">fmin</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">ci</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">xtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span> <span class="n">disp</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
-    <span class="k">assert</span> <span class="n">np</span><span class="o">.</span><span class="n">size</span><span class="p">(</span><span class="n">low</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span>
-    <span class="k">return</span> <span class="n">low</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">upp</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">pvalue</span><span class="p">(</span><span class="n">r</span><span class="p">,</span> <span class="n">alternative</span><span class="p">):</span>
+        <span class="n">res</span> <span class="o">=</span> <span class="n">test_poisson</span><span class="p">(</span><span class="n">count</span><span class="p">,</span> <span class="n">nobs</span><span class="p">,</span> <span class="n">value</span><span class="o">=</span><span class="n">r</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span> <span class="n">alternative</span><span class="o">=</span><span class="n">alternative</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">res</span><span class="o">.</span><span class="n">pvalue</span> <span class="o">-</span> <span class="n">alpha</span> <span class="o">/</span> <span class="mi">2</span>
+
+    <span class="n">low</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span>
+        <span class="n">pvalue</span><span class="p">,</span> <span class="n">low_start</span><span class="p">,</span> <span class="n">upp_start</span><span class="p">,</span> <span class="n">args</span><span class="o">=</span><span class="p">(</span><span class="s2">"larger"</span><span class="p">,),</span> <span class="n">xtol</span><span class="o">=</span><span class="mf">1e-300</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-13</span>
+    <span class="p">)</span>
+    <span class="n">upp</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span>
+        <span class="n">pvalue</span><span class="p">,</span> <span class="n">low_start</span><span class="p">,</span> <span class="n">upp_start</span><span class="p">,</span> <span class="n">args</span><span class="o">=</span><span class="p">(</span><span class="s2">"smaller"</span><span class="p">,),</span> <span class="n">xtol</span><span class="o">=</span><span class="mf">1e-300</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-13</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">(</span><span class="n">low</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">(</span><span class="n">upp</span><span class="p">)</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_invert_test_confint_2indep</span><span class="p">(</span>
