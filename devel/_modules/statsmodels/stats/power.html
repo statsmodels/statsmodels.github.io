@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.stats.power &#8212; statsmodels 0.16.0 (+6462)</title>
+    <title>statsmodels.stats.power &#8212; statsmodels 0.16.0 (+6473)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+6462)" />
+  <meta name="docsearch:version" content="0.16.0 (+6473)" />
     <meta name="docbuild:last-update" content="Dec 16, 2026"/>
   
     
@@ -834,7 +834,12 @@
 <span class="sd">        error, that is wrong rejections if the Null Hypothesis is true.</span>
 <span class="sd">    df : int, float or array_like, optional</span>
 <span class="sd">        Degrees of freedom. By default this is None, and ``df = nobs - 1``</span>
-<span class="sd">        is used.</span>
+<span class="sd">        is used. The power is nan where ``df`` is not positive.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           With array arguments the power is nan only for the elements with</span>
+<span class="sd">           ``df &lt;= 0``; the whole result used to be a scalar nan.</span>
 <span class="sd">    alternative : {'two-sided', 'larger', 'smaller'}, optional</span>
 <span class="sd">        Extra argument to choose whether the power is calculated for a</span>
 <span class="sd">        two-sided (default) or one sided test. The one-sided test can be</span>
@@ -842,7 +847,7 @@
 
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
-<span class="sd">    power : float</span>
+<span class="sd">    power : float or ndarray</span>
 <span class="sd">        Power of the test, e.g., 0.8, is one minus the probability of a</span>
 <span class="sd">        type II error. Power is the probability that the test correctly</span>
 <span class="sd">        rejects the Null Hypothesis if the Alternative Hypothesis is true.</span>
@@ -868,25 +873,26 @@
         <span class="n">alpha_</span> <span class="o">=</span> <span class="n">alpha</span>
 
     <span class="n">pow_</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="c1"># The critical values are nan where df &lt;= 0, and the noncentral t</span>
+    <span class="c1"># functions return nan there, so the power is nan for those elements only.</span>
+    <span class="c1"># (A guard against an endless loop of these functions at nan in old SciPy,</span>
+    <span class="c1"># https://github.com/scipy/scipy/issues/2667, returned a scalar nan.)</span>
+    <span class="c1"># A negative nobs, e.g. in the root finding of solve_power, has df &lt; 0 by</span>
+    <span class="c1"># default and a nan noncentrality.</span>
+    <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+        <span class="n">nc</span> <span class="o">=</span> <span class="n">d</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">nobs</span><span class="p">)</span>
     <span class="k">if</span> <span class="n">alternative</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"two-sided"</span><span class="p">,</span> <span class="s2">"larger"</span><span class="p">]:</span>
         <span class="n">crit_upp</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">t</span><span class="o">.</span><span class="n">isf</span><span class="p">(</span><span class="n">alpha_</span><span class="p">,</span> <span class="n">df</span><span class="p">)</span>
         <span class="c1"># print crit_upp, df, d*np.sqrt(nobs)</span>
         <span class="c1"># use private methods, generic methods return nan with negative d</span>
-        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">crit_upp</span><span class="p">)):</span>
-            <span class="c1"># avoid endless loop, https://github.com/scipy/scipy/issues/2667</span>
-            <span class="n">pow_</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="c1"># pow_ = stats.nct._sf(crit_upp, df, d*np.sqrt(nobs))</span>
-            <span class="c1"># use scipy.special</span>
-            <span class="n">pow_</span> <span class="o">=</span> <span class="n">nct_sf</span><span class="p">(</span><span class="n">crit_upp</span><span class="p">,</span> <span class="n">df</span><span class="p">,</span> <span class="n">d</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">nobs</span><span class="p">))</span>
+        <span class="c1"># pow_ = stats.nct._sf(crit_upp, df, d*np.sqrt(nobs))</span>
+        <span class="c1"># use scipy.special</span>
+        <span class="n">pow_</span> <span class="o">=</span> <span class="n">nct_sf</span><span class="p">(</span><span class="n">crit_upp</span><span class="p">,</span> <span class="n">df</span><span class="p">,</span> <span class="n">nc</span><span class="p">)</span>
     <span class="k">if</span> <span class="n">alternative</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"two-sided"</span><span class="p">,</span> <span class="s2">"smaller"</span><span class="p">]:</span>
         <span class="n">crit_low</span> <span class="o">=</span> <span class="n">stats</span><span class="o">.</span><span class="n">t</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="n">alpha_</span><span class="p">,</span> <span class="n">df</span><span class="p">)</span>
         <span class="c1"># print crit_low, df, d*np.sqrt(nobs)</span>
-        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">crit_low</span><span class="p">)):</span>
-            <span class="n">pow_</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="c1"># pow_ += stats.nct._cdf(crit_low, df, d*np.sqrt(nobs))</span>
-            <span class="n">pow_</span> <span class="o">+=</span> <span class="n">nct_cdf</span><span class="p">(</span><span class="n">crit_low</span><span class="p">,</span> <span class="n">df</span><span class="p">,</span> <span class="n">d</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">nobs</span><span class="p">))</span>
+        <span class="c1"># pow_ += stats.nct._cdf(crit_low, df, d*np.sqrt(nobs))</span>
+        <span class="n">pow_</span> <span class="o">+=</span> <span class="n">nct_cdf</span><span class="p">(</span><span class="n">crit_low</span><span class="p">,</span> <span class="n">df</span><span class="p">,</span> <span class="n">nc</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">pow_</span>
 
 
@@ -913,7 +919,7 @@
 
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
-<span class="sd">    power : float</span>
+<span class="sd">    power : float or ndarray</span>
 <span class="sd">        Power of the test, e.g., 0.8, is one minus the probability of a</span>
 <span class="sd">        type II error. Power is the probability that the test correctly</span>
 <span class="sd">        rejects the Null Hypothesis if the Alternative Hypothesis is true.</span>
@@ -983,7 +989,7 @@
 
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
-<span class="sd">    power : float</span>
+<span class="sd">    power : float or ndarray</span>
 <span class="sd">        Power of the test, e.g., 0.8, is one minus the probability of a</span>
 <span class="sd">        type II error. Power is the probability that the test correctly</span>
 <span class="sd">        rejects the Null Hypothesis if the Alternative Hypothesis is true.</span>
@@ -1058,7 +1064,7 @@
 
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
-<span class="sd">    nobs : float</span>
+<span class="sd">    nobs : float or ndarray</span>
 <span class="sd">        Sample size to achieve (at least) the desired power.</span>
 <span class="sd">        If the minimum power is satisfied for all positive sample sizes, then</span>
 <span class="sd">        ``nobs`` will be zero. This will be the case when power &lt;= alpha if</span>
@@ -1103,7 +1109,7 @@
 
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
-<span class="sd">    power : float</span>
+<span class="sd">    power : float or ndarray</span>
 <span class="sd">        Power of the test, e.g., 0.8, is one minus the probability of a</span>
 <span class="sd">        type II error. Power is the probability that the test correctly</span>
 <span class="sd">        rejects the Null Hypothesis if the Alternative Hypothesis is true.</span>
@@ -1143,7 +1149,7 @@
 
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
-<span class="sd">    power : float</span>
+<span class="sd">    power : float or ndarray</span>
 <span class="sd">        Power of the test, e.g., 0.8, is one minus the probability of a</span>
 <span class="sd">        type II error. Power is the probability that the test correctly</span>
 <span class="sd">        rejects the Null Hypothesis if the Alternative Hypothesis is true.</span>
@@ -1211,7 +1217,7 @@
 
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
-<span class="sd">    power : float</span>
+<span class="sd">    power : float or ndarray</span>
 <span class="sd">        Power of the test, e.g., 0.8, is one minus the probability of a</span>
 <span class="sd">        type II error. Power is the probability that the test correctly</span>
 <span class="sd">        rejects the Null Hypothesis if the Alternative Hypothesis is true.</span>
@@ -1559,11 +1565,12 @@
 
 <span class="sd">        Parameters</span>
 <span class="sd">        ----------</span>
-<span class="sd">        dep_var : {'nobs', 'effect_size', 'alpha'}, optional</span>
+<span class="sd">        dep_var : {'nobs', 'effect_size', 'es', 'effect size', 'alpha'}, optional</span>
 <span class="sd">            This specifies which variable is used for the horizontal axis.</span>
 <span class="sd">            If dep_var='nobs' (default), then one curve is created for each</span>
 <span class="sd">            value of ``effect_size``. If dep_var='effect_size' or alpha, then</span>
-<span class="sd">            one curve is created for each value of ``nobs``.</span>
+<span class="sd">            one curve is created for each value of ``nobs``. 'es' and</span>
+<span class="sd">            'effect size' are aliases of 'effect_size'.</span>
 <span class="sd">        nobs : array_like, optional</span>
 <span class="sd">            specifies the values of the number of observations in the plot</span>
 <span class="sd">        effect_size : array_like, optional</span>
@@ -1697,7 +1704,7 @@
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
-<span class="sd">        power : float</span>
+<span class="sd">        power : float or ndarray</span>
 <span class="sd">            Power of the test, e.g., 0.8, is one minus the probability of a</span>
 <span class="sd">            type II error. Power is the probability that the test correctly</span>
 <span class="sd">            rejects the Null Hypothesis if the Alternative Hypothesis is true.</span>
@@ -2085,9 +2092,18 @@
 <span class="sd">        alpha : float or array_like in interval (0,1)</span>
 <span class="sd">            significance level, e.g., 0.05, is the probability of a type I</span>
 <span class="sd">            error, that is wrong rejections if the Null Hypothesis is true.</span>
-<span class="sd">        ratio : float, optional</span>
+<span class="sd">        ratio : float or array_like, optional</span>
 <span class="sd">            ratio of the number of observations in sample 2 relative to</span>
-<span class="sd">            sample 1. see description of nobs1</span>
+<span class="sd">            sample 1. see description of nobs1. ``ratio`` must be</span>
+<span class="sd">            non-negative and not NaN. If ``ratio`` is an array, the one</span>
+<span class="sd">            sample test of ``ratio=0`` is used for the elements that are</span>
+<span class="sd">            zero.</span>
+
+<span class="sd">            .. versionchanged:: 0.16.0</span>
+
+<span class="sd">               A negative or NaN ``ratio`` raises a ``ValueError``, it used</span>
+<span class="sd">               to return the power of the one sample test. An array</span>
+<span class="sd">               ``ratio`` is accepted, it used to raise a ``ValueError``.</span>
 <span class="sd">        alternative : {'two-sided', 'larger', 'smaller'}, optional</span>
 <span class="sd">            extra argument to choose whether the power is calculated for a</span>
 <span class="sd">            two-sided (default) or one sided test. The one-sided test can be</span>
@@ -2095,19 +2111,33 @@
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
-<span class="sd">        power : float</span>
+<span class="sd">        power : float or ndarray</span>
 <span class="sd">            Power of the test, e.g., 0.8, is one minus the probability of a</span>
 <span class="sd">            type II error. Power is the probability that the test correctly</span>
 <span class="sd">            rejects the Null Hypothesis if the Alternative Hypothesis is true.</span>
 
+<span class="sd">        Raises</span>
+<span class="sd">        ------</span>
+<span class="sd">        ValueError</span>
+<span class="sd">            If ``ratio`` is negative or NaN.</span>
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">greater</span><span class="p">(</span><span class="n">alpha</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="n">np</span><span class="o">.</span><span class="n">less</span><span class="p">(</span><span class="n">alpha</span><span class="p">,</span> <span class="mi">1</span><span class="p">)):</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"alpha must be in the range (0, 1), got </span><span class="si">{</span><span class="n">alpha</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="c1"># a negative or NaN ratio used to fall into the one sample case below</span>
+        <span class="n">_validate_ratio</span><span class="p">(</span><span class="n">ratio</span><span class="p">)</span>
 
         <span class="n">ddof</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">ddof</span>  <span class="c1"># for correlation, ddof=3</span>
 
         <span class="c1"># get effective nobs, factor for std of test statistic</span>
-        <span class="k">if</span> <span class="n">ratio</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">ratio</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="c1"># ratio=0 is the one sample test, as for a scalar, elementwise</span>
+            <span class="n">ratio</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">ratio</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+            <span class="n">nobs2</span> <span class="o">=</span> <span class="n">nobs1</span> <span class="o">*</span> <span class="n">ratio</span>
+            <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+                <span class="c1"># the elements with ratio=0 are replaced below</span>
+                <span class="n">nobs_two</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">/</span> <span class="p">(</span><span class="n">nobs1</span> <span class="o">-</span> <span class="n">ddof</span><span class="p">)</span> <span class="o">+</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="p">(</span><span class="n">nobs2</span> <span class="o">-</span> <span class="n">ddof</span><span class="p">))</span>
+            <span class="n">nobs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">ratio</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">,</span> <span class="n">nobs_two</span><span class="p">,</span> <span class="n">nobs1</span> <span class="o">-</span> <span class="n">ddof</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">ratio</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
             <span class="n">nobs2</span> <span class="o">=</span> <span class="n">nobs1</span> <span class="o">*</span> <span class="n">ratio</span>
             <span class="c1"># equivalent to nobs = n1*n2/(n1+n2)=n1*ratio/(1+ratio)</span>
             <span class="n">nobs</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">/</span> <span class="p">(</span><span class="n">nobs1</span> <span class="o">-</span> <span class="n">ddof</span><span class="p">)</span> <span class="o">+</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="p">(</span><span class="n">nobs2</span> <span class="o">-</span> <span class="n">ddof</span><span class="p">))</span>
@@ -2158,7 +2188,8 @@
 <span class="sd">            rejects the Null Hypothesis if the Alternative Hypothesis is true.</span>
 <span class="sd">        ratio : None or float, optional</span>
 <span class="sd">            ratio of the number of observations in sample 2 relative to</span>
-<span class="sd">            sample 1. see description of nobs1</span>
+<span class="sd">            sample 1. see description of nobs1. ``ratio`` must be</span>
+<span class="sd">            non-negative and not NaN.</span>
 <span class="sd">            The default for ratio is 1; to solve for ratio given the other</span>
 <span class="sd">            arguments it has to be explicitly set to None.</span>
 <span class="sd">        alternative : {'two-sided', 'larger', 'smaller'}, optional</span>
@@ -2172,6 +2203,11 @@
 <span class="sd">            The value of the parameter that was set to None in the call. The</span>
 <span class="sd">            value solves the power equation given the remaining parameters.</span>
 
+<span class="sd">        Raises</span>
+<span class="sd">        ------</span>
+<span class="sd">        ValueError</span>
+<span class="sd">            If ``ratio`` is negative or NaN, or ``alternative`` is not one of</span>
+<span class="sd">            the options.</span>
 
 <span class="sd">        Notes</span>
 <span class="sd">        -----</span>
@@ -2183,7 +2219,25 @@
 <span class="sd">        of the power equation, for example because it has no solution, a</span>
 <span class="sd">        ``ConvergenceWarning`` is issued and ``nan`` is returned.</span>
 
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           A negative or NaN ``ratio`` and an invalid ``alternative`` raise a</span>
+<span class="sd">           ``ValueError``. The root finding used to swallow the error and</span>
+<span class="sd">           return nan with a ``ConvergenceWarning``, or the power of the one</span>
+<span class="sd">           sample test was used for a negative ``ratio``.</span>
 <span class="sd">        """</span>
+        <span class="k">if</span> <span class="n">ratio</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="c1"># validate before the root finding, which swallows ValueError and</span>
+            <span class="c1"># returns nan with a ConvergenceWarning instead</span>
+            <span class="n">_validate_ratio</span><span class="p">(</span><span class="n">ratio</span><span class="p">)</span>
+        <span class="n">alternative</span> <span class="o">=</span> <span class="n">string_like</span><span class="p">(</span>
+            <span class="n">alternative</span><span class="p">,</span>
+            <span class="s2">"alternative"</span><span class="p">,</span>
+            <span class="n">options</span><span class="o">=</span><span class="p">(</span><span class="s2">"two-sided"</span><span class="p">,</span> <span class="s2">"larger"</span><span class="p">,</span> <span class="s2">"smaller"</span><span class="p">),</span>
+            <span class="n">lower</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+            <span class="n">deprecated</span><span class="o">=</span><span class="n">_ALTERNATIVE_ALIASES</span><span class="p">,</span>
+            <span class="n">removed_after</span><span class="o">=</span><span class="s2">"0.17"</span><span class="p">,</span>
+        <span class="p">)</span>
         <span class="k">return</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">solve_power</span><span class="p">(</span>
             <span class="n">effect_size</span><span class="o">=</span><span class="n">effect_size</span><span class="p">,</span>
             <span class="n">nobs1</span><span class="o">=</span><span class="n">nobs1</span><span class="p">,</span>
@@ -2276,7 +2330,7 @@
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
-<span class="sd">        power : float</span>
+<span class="sd">        power : float or ndarray</span>
 <span class="sd">            Power of the test, e.g., 0.8, is one minus the probability of a</span>
 <span class="sd">            type II error. Power is the probability that the test correctly</span>
 <span class="sd">            rejects the Null Hypothesis if the Alternative Hypothesis is true.</span>
@@ -2456,7 +2510,7 @@
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
-<span class="sd">        power : float</span>
+<span class="sd">        power : float or ndarray</span>
 <span class="sd">            Power of the test, e.g., 0.8, is one minus the probability of a</span>
 <span class="sd">            type II error. Power is the probability that the test correctly</span>
 <span class="sd">            rejects the Null Hypothesis if the Alternative Hypothesis is true.</span>
@@ -2588,7 +2642,7 @@
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
-<span class="sd">        power : float</span>
+<span class="sd">        power : float or ndarray</span>
 <span class="sd">            Power of the test, e.g., 0.8, is one minus the probability of a</span>
 <span class="sd">            type II error. Power is the probability that the test correctly</span>
 <span class="sd">            rejects the Null Hypothesis if the Alternative Hypothesis is true.</span>
@@ -2754,7 +2808,7 @@
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
-<span class="sd">        power : float</span>
+<span class="sd">        power : float or ndarray</span>
 <span class="sd">            Power of the test, e.g., 0.8, is one minus the probability of a</span>
 <span class="sd">            type II error. Power is the probability that the test correctly</span>
 <span class="sd">            rejects the Null Hypothesis if the Alternative Hypothesis is true.</span>
