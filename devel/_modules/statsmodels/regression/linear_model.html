@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.regression.linear_model &#8212; statsmodels 0.16.0 (+6529)</title>
+    <title>statsmodels.regression.linear_model &#8212; statsmodels 0.16.0 (+6515)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+6529)" />
+  <meta name="docsearch:version" content="0.16.0 (+6515)" />
     <meta name="docbuild:last-update" content="Dec 17, 2026"/>
   
     
@@ -563,6 +563,7 @@
 <span class="c1"># TODO: Fix issue with constant and GLS</span>
 <span class="c1"># TODO: GLS: add options Iterative GLS, for iterative fgls if sigma is None</span>
 <span class="c1"># TODO: GLS: default if sigma is none should be two-step GLS</span>
+<span class="c1"># TODO: Check nesting when performing model based tests, lr, wald, lm</span>
 <span class="sd">"""</span>
 <span class="sd">This module implements standard regression models:</span>
 
@@ -4088,8 +4089,11 @@
 
 <span class="sd">        Parameters</span>
 <span class="sd">        ----------</span>
-<span class="sd">        restricted : RegressionResults</span>
-<span class="sd">            Results of the candidate restricted model.</span>
+<span class="sd">        restricted : Result instance</span>
+<span class="sd">            The restricted model is assumed to be nested in the current</span>
+<span class="sd">            model. The result instance of the restricted model is required to</span>
+<span class="sd">            have two attributes, residual sum of squares, `ssr`, residual</span>
+<span class="sd">            degrees of freedom, `df_resid`.</span>
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
@@ -4098,50 +4102,29 @@
 
 <span class="sd">        Notes</span>
 <span class="sd">        -----</span>
-<span class="sd">        The responses must be identical and the restricted model's whitened</span>
-<span class="sd">        design must span a proper subspace of the full model's whitened design.</span>
-
-<span class="sd">        Appending the restricted design must not change the numerical rank</span>
-<span class="sd">        of the full design. For nonzero designs, each block is divided by its</span>
-<span class="sd">        Frobenius norm before applying the same relative singular-value</span>
-<span class="sd">        cutoff rule as in OLS to the combined matrix.</span>
+<span class="sd">        A model nests another model if the regressors in the smaller</span>
+<span class="sd">        model are spanned by the regressors in the larger model and</span>
+<span class="sd">        the regressand is identical.</span>
 
 <span class="sd">        """</span>
-        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">nobs</span> <span class="o">!=</span> <span class="n">restricted</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">nobs</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">array_equal</span><span class="p">(</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">restricted</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">endog</span>
-        <span class="p">):</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">nobs</span> <span class="o">!=</span> <span class="n">restricted</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">nobs</span><span class="p">:</span>
             <span class="k">return</span> <span class="kc">False</span>
 
         <span class="n">full_rank</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">rank</span>
         <span class="n">restricted_rank</span> <span class="o">=</span> <span class="n">restricted</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">rank</span>
         <span class="k">if</span> <span class="n">full_rank</span> <span class="o">&lt;=</span> <span class="n">restricted_rank</span><span class="p">:</span>
             <span class="k">return</span> <span class="kc">False</span>
-        <span class="k">if</span> <span class="n">restricted_rank</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
-            <span class="k">return</span> <span class="kc">True</span>
 
-        <span class="c1"># Scale each design as a whole so that a change of units in one</span>
-        <span class="c1"># model cannot swamp the other at the shared relative rank cutoff.</span>
-        <span class="n">full</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">wexog</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
-        <span class="n">small</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">restricted</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">wexog</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
-        <span class="n">combined</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">column_stack</span><span class="p">(</span>
-            <span class="p">(</span><span class="n">full</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">full</span><span class="p">),</span> <span class="n">small</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">small</span><span class="p">))</span>
-        <span class="p">)</span>
-        <span class="k">return</span> <span class="n">QRSVD</span><span class="p">(</span><span class="n">combined</span><span class="p">)</span><span class="o">.</span><span class="n">rank</span><span class="p">()</span> <span class="o">==</span> <span class="n">full_rank</span>
+        <span class="n">restricted_exog</span> <span class="o">=</span> <span class="n">restricted</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">wexog</span>
+        <span class="n">full_wresid</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">wresid</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">_warn_if_not_nested</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">restricted</span><span class="p">):</span>
-        <span class="c1"># F and LR comparisons also accept summaries without a design matrix.</span>
-        <span class="n">model</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">restricted</span><span class="p">,</span> <span class="s2">"model"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">RegressionModel</span><span class="p">):</span>
-            <span class="k">return</span>
-        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">wexog</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">model</span><span class="o">.</span><span class="n">wexog</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="k">return</span>  <span class="c1"># remove_data() leaves only the summary statistics.</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_is_nested</span><span class="p">(</span><span class="n">restricted</span><span class="p">):</span>
-            <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
-                <span class="s2">"The restricted model is not nested in the full model. "</span>
-                <span class="s2">"The comparison is invalid."</span><span class="p">,</span>
-                <span class="n">InvalidTestWarning</span><span class="p">,</span>
-                <span class="n">stacklevel</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span>
-            <span class="p">)</span>
+        <span class="c1"># If the restricted regressors are spanned by the full ones, the full</span>
+        <span class="c1"># residuals are orthogonal to each of them. Compare each inner product</span>
+        <span class="c1"># with the norms so that the check does not depend on the scale of the</span>
+        <span class="c1"># data (GH-1787).</span>
+        <span class="n">scores</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">restricted_exog</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">full_wresid</span><span class="p">)</span>
+        <span class="n">bound</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">restricted_exog</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">full_wresid</span><span class="p">)</span>
+        <span class="k">return</span> <span class="nb">bool</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">scores</span> <span class="o">&lt;=</span> <span class="mf">1e-8</span> <span class="o">*</span> <span class="n">bound</span><span class="p">))</span>
 
 <div class="viewcode-block" id="RegressionResults.compare_lm_test">
 <a class="viewcode-back" href="../../../generated/statsmodels.regression.linear_model.RegressionResults.compare_lm_test.html#statsmodels.regression.quantile_regression.RegressionResults.compare_lm_test">[docs]</a>
@@ -4151,10 +4134,11 @@
 
 <span class="sd">        Parameters</span>
 <span class="sd">        ----------</span>
-<span class="sd">        restricted : RegressionResults</span>
-<span class="sd">            Results of a lower-rank model fit to the same response in the</span>
-<span class="sd">            same observation order. Each restricted regressor must be a</span>
-<span class="sd">            linear combination of the full model's regressors after whitening.</span>
+<span class="sd">        restricted : Result instance</span>
+<span class="sd">            The restricted model is assumed to be nested in the</span>
+<span class="sd">            current model. The result instance of the restricted model</span>
+<span class="sd">            is required to have two attributes, residual sum of</span>
+<span class="sd">            squares, `ssr`, residual degrees of freedom, `df_resid`.</span>
 <span class="sd">        demean : bool, optional</span>
 <span class="sd">            Flag indicating whether to demean the scores based on the</span>
 <span class="sd">            residuals from the restricted model.  If True, the covariance of</span>
@@ -4178,14 +4162,16 @@
 <span class="sd">        Raises</span>
 <span class="sd">        ------</span>
 <span class="sd">        ValueError</span>
-<span class="sd">            If the restricted model is not nested in the current model.</span>
+<span class="sd">            If the restricted model is not nested in the current model: the</span>
+<span class="sd">            number of observations differs, its rank is not smaller, or the</span>
+<span class="sd">            residuals of the current model are not orthogonal to its</span>
+<span class="sd">            regressors.</span>
 
 <span class="sd">            .. versionchanged:: 0.16.0</span>
 
-<span class="sd">               The check now compares the responses and the column spaces</span>
-<span class="sd">               of the whitened designs. Previously, unrelated regressors</span>
-<span class="sd">               could pass if they were orthogonal to the full model's</span>
-<span class="sd">               residuals, and the check depended on the scale of the data.</span>
+<span class="sd">               The orthogonality check is relative to the scale of the data.</span>
+<span class="sd">               Before, nested models with large values (Longley) raised and</span>
+<span class="sd">               non-nested models with small values passed.</span>
 
 <span class="sd">        Notes</span>
 <span class="sd">        -----</span>
@@ -4308,20 +4294,9 @@
 <span class="sd">            The degrees of freedom of the restriction, i.e., difference in</span>
 <span class="sd">            df between models.</span>
 
-<span class="sd">        Warns</span>
-<span class="sd">        -----</span>
-<span class="sd">        InvalidTestWarning</span>
-<span class="sd">            If either model uses a robust covariance estimator or the</span>
-<span class="sd">            regression models are not nested.</span>
-
-<span class="sd">            .. versionchanged:: 0.16.0</span>
-
-<span class="sd">               When both designs are available, the test now warns if the</span>
-<span class="sd">               nesting conditions in `compare_lm_test` fail. It still returns</span>
-<span class="sd">               the statistic and p-value, but the inference is invalid.</span>
-
 <span class="sd">        Notes</span>
 <span class="sd">        -----</span>
+<span class="sd">        See mailing list discussion October 17,</span>
 
 <span class="sd">        This test compares the residual sum of squares of the two</span>
 <span class="sd">        models.  This is not a valid test, if there is unspecified</span>
@@ -4331,7 +4306,6 @@
 <span class="sd">        (sphericity).</span>
 
 <span class="sd">        """</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_warn_if_not_nested</span><span class="p">(</span><span class="n">restricted</span><span class="p">)</span>
         <span class="n">has_robust1</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">cov_type</span> <span class="o">!=</span> <span class="s2">"nonrobust"</span>
         <span class="n">has_robust2</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">restricted</span><span class="p">,</span> <span class="s2">"cov_type"</span><span class="p">,</span> <span class="s2">"nonrobust"</span><span class="p">)</span> <span class="o">!=</span> <span class="s2">"nonrobust"</span>
 
@@ -4363,9 +4337,10 @@
 <span class="sd">        Parameters</span>
 <span class="sd">        ----------</span>
 <span class="sd">        restricted : Result instance</span>
-<span class="sd">            Results of the nested model. The standard test requires the</span>
-<span class="sd">            log-likelihood ``llf`` and residual degrees of freedom ``df_resid``.</span>
-<span class="sd">            The large-sample test requires the inputs of `compare_lm_test`.</span>
+<span class="sd">            The restricted model is assumed to be nested in the current model.</span>
+<span class="sd">            The result instance of the restricted model is required to have two</span>
+<span class="sd">            attributes, residual sum of squares, `ssr`, residual degrees of</span>
+<span class="sd">            freedom, `df_resid`.</span>
 
 <span class="sd">        large_sample : bool, optional</span>
 <span class="sd">            Flag indicating whether to use a heteroskedasticity robust version</span>
@@ -4387,24 +4362,6 @@
 
 <span class="sd">            The result supports tuple unpacking and indexing, so existing</span>
 <span class="sd">            code that treats it as a 3-tuple continues to work unchanged.</span>
-
-<span class="sd">        Raises</span>
-<span class="sd">        ------</span>
-<span class="sd">        ValueError</span>
-<span class="sd">            If ``large_sample=True`` and `compare_lm_test` rejects the</span>
-<span class="sd">            restricted model as non-nested.</span>
-
-<span class="sd">        Warns</span>
-<span class="sd">        -----</span>
-<span class="sd">        InvalidTestWarning</span>
-<span class="sd">            If ``large_sample=False`` and either model uses a robust</span>
-<span class="sd">            covariance estimator or the regression models are not nested.</span>
-
-<span class="sd">            .. versionchanged:: 0.16.0</span>
-
-<span class="sd">               When both designs are available, the standard test now warns</span>
-<span class="sd">               if the nesting conditions in `compare_lm_test` fail. It still</span>
-<span class="sd">               returns the statistic and p-value, but the inference is invalid.</span>
 
 <span class="sd">        Notes</span>
 <span class="sd">        -----</span>
@@ -4451,7 +4408,6 @@
             <span class="c1"># here is self-consistent regardless of `large_sample`.</span>
             <span class="n">lrstat</span><span class="p">,</span> <span class="n">lr_pvalue</span><span class="p">,</span> <span class="n">lrdf</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">compare_lm_test</span><span class="p">(</span><span class="n">restricted</span><span class="p">,</span> <span class="n">use_lr</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_warn_if_not_nested</span><span class="p">(</span><span class="n">restricted</span><span class="p">)</span>
             <span class="n">has_robust1</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">cov_type</span> <span class="o">!=</span> <span class="s2">"nonrobust"</span>
             <span class="n">has_robust2</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">restricted</span><span class="p">,</span> <span class="s2">"cov_type"</span><span class="p">,</span> <span class="s2">"nonrobust"</span><span class="p">)</span> <span class="o">!=</span> <span class="s2">"nonrobust"</span>
 
