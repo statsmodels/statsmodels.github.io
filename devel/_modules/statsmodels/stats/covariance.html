@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.stats.covariance &#8212; statsmodels 0.16.0 (+6478)</title>
+    <title>statsmodels.stats.covariance &#8212; statsmodels 0.16.0 (+6489)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,8 +71,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+6478)" />
-    <meta name="docbuild:last-update" content="Dec 16, 2026"/>
+  <meta name="docsearch:version" content="0.16.0 (+6489)" />
+    <meta name="docbuild:last-update" content="Dec 17, 2026"/>
   
     
     <script src="../../../_static/searchtools.js"></script>
@@ -568,8 +568,10 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">NamedTuple</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">integrate</span><span class="p">,</span> <span class="n">stats</span>
 
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.stats.correlation_tools</span><span class="w"> </span><span class="kn">import</span> <span class="n">corr_clipped</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">bool_like</span>
 
 <span class="n">pi2</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">pi</span><span class="o">**</span><span class="mi">2</span>
@@ -615,9 +617,18 @@
 <span class="sd">        is also returned. The variance of the spearman correlation requires</span>
 <span class="sd">        numerical integration which is calculated with scipy's odeint.</span>
 <span class="sd">    possdef : bool, optional</span>
-<span class="sd">        Not implemented yet. Check whether resulting correlation matrix for</span>
-<span class="sd">        positive semidefinite and return a positive semidefinite</span>
-<span class="sd">        approximation if not.</span>
+<span class="sd">        If true (default), then a transformed correlation matrix that is not</span>
+<span class="sd">        positive semidefinite is replaced by a positive semidefinite</span>
+<span class="sd">        correlation matrix close to it, computed with</span>
+<span class="sd">        :func:`~statsmodels.stats.correlation_tools.corr_clipped`, which</span>
+<span class="sd">        clips the negative eigenvalues and rescales to a unit diagonal. This</span>
+<span class="sd">        applies to the methods that transform `corr`, "kendall", "quadrant"</span>
+<span class="sd">        and "spearman", if `corr` is a square matrix without nan values,</span>
+<span class="sd">        not a single correlation or a 1-d array of correlations.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           possdef was not implemented and had no effect.</span>
 <span class="sd">    result_object : bool, optional</span>
 <span class="sd">        Flag controlling whether a ``TransformCorrNormalResult`` NamedTuple</span>
 <span class="sd">        is returned. When ``return_var=True`` a</span>
@@ -657,7 +668,8 @@
 <span class="sd">    semidefinite in small sample after conversion, even if the underlying</span>
 <span class="sd">    untransformed correlation matrix is positive (semi)definite. Croux and</span>
 <span class="sd">    Dehon mention that nobs / k_vars should be larger than 3 for kendall and</span>
-<span class="sd">    larger than 2 for spearman.</span>
+<span class="sd">    larger than 2 for spearman. With ``possdef=True`` such a matrix is</span>
+<span class="sd">    replaced by a positive semidefinite correlation matrix close to it.</span>
 
 <span class="sd">    References</span>
 <span class="sd">    ----------</span>
@@ -743,6 +755,23 @@
             <span class="n">var</span> <span class="o">*=</span> <span class="n">fact2</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">rho</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
     <span class="k">else</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"method not recognized"</span><span class="p">)</span>
+
+    <span class="n">transformed</span> <span class="o">=</span> <span class="n">method</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"pearson"</span><span class="p">,</span> <span class="s2">"gauss_rank"</span><span class="p">]</span>
+    <span class="k">if</span> <span class="n">possdef</span> <span class="ow">and</span> <span class="n">transformed</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">corr_n</span><span class="p">)</span> <span class="o">==</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="c1"># the transformed correlation matrix need not be positive</span>
+        <span class="c1"># semidefinite</span>
+        <span class="n">corr_arr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">corr_n</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span>
+        <span class="k">if</span> <span class="p">(</span>
+            <span class="n">corr_arr</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="n">corr_arr</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+            <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">corr_arr</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span>
+            <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">eigvalsh</span><span class="p">(</span><span class="n">corr_arr</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span> <span class="o">&lt;</span> <span class="mi">0</span>
+        <span class="p">):</span>
+            <span class="n">corr_psd</span> <span class="o">=</span> <span class="n">corr_clipped</span><span class="p">(</span><span class="n">corr_arr</span><span class="p">)</span>
+            <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">corr_n</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">):</span>
+                <span class="n">corr_psd</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span>
+                    <span class="n">corr_psd</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="n">corr_n</span><span class="o">.</span><span class="n">index</span><span class="p">,</span> <span class="n">columns</span><span class="o">=</span><span class="n">corr_n</span><span class="o">.</span><span class="n">columns</span>
+                <span class="p">)</span>
+            <span class="n">corr_n</span> <span class="o">=</span> <span class="n">corr_psd</span>
 
     <span class="c1"># TransformCorrNormalResult has exactly the same length and contents as</span>
     <span class="c1"># the legacy (corr_n, var) tuple, so it unpacks and indexes identically</span>
