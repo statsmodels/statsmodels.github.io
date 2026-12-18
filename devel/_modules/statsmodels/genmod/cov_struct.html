@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.genmod.cov_struct &#8212; statsmodels 0.16.0 (+6596)</title>
+    <title>statsmodels.genmod.cov_struct &#8212; statsmodels 0.16.0 (+6601)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+6596)" />
+  <meta name="docsearch:version" content="0.16.0 (+6601)" />
     <meta name="docbuild:last-update" content="Dec 18, 2026"/>
   
     
@@ -973,6 +973,17 @@
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    An exchangeable working dependence structure.</span>
 
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    bias_correction : bool, default False</span>
+<span class="sd">        If True, estimate the correlation by matrix-adjusted estimating</span>
+<span class="sd">        equations (MAEE), which multiply the residual cross-products of</span>
+<span class="sd">        each group by ``(I - H)^{-1}``, where ``H`` is the leverage matrix</span>
+<span class="sd">        of the group. This reduces the bias of the correlation when there</span>
+<span class="sd">        are few groups. Not available with GEE weights.</span>
+
+<span class="sd">        .. versionadded:: 0.16.0</span>
+
 <span class="sd">    Notes</span>
 <span class="sd">    -----</span>
 <span class="sd">    With GEE weights, the squared Pearson residual of an observation with</span>
@@ -986,17 +997,22 @@
 <span class="sd">       weight of the i'th observation of the data for the i'th group.</span>
 <span class="sd">    """</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">bias_correction</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
 
         <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">()</span>
 
         <span class="c1"># The correlation between any two values in the same cluster</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">dep_params</span> <span class="o">=</span> <span class="mf">0.0</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">bias_correction</span> <span class="o">=</span> <span class="n">bool_like</span><span class="p">(</span><span class="n">bias_correction</span><span class="p">,</span> <span class="s2">"bias_correction"</span><span class="p">)</span>
 
 <div class="viewcode-block" id="Exchangeable.update">
 <a class="viewcode-back" href="../../../generated/statsmodels.genmod.cov_struct.Exchangeable.update.html#statsmodels.genmod.cov_struct.Exchangeable.update">[docs]</a>
     <span class="nd">@Appender</span><span class="p">(</span><span class="n">CovStruct</span><span class="o">.</span><span class="n">update</span><span class="o">.</span><span class="vm">__doc__</span><span class="p">)</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">update</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">bias_correction</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_update_maee</span><span class="p">()</span>
+            <span class="k">return</span>
 
         <span class="n">endog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">endog_li</span>
 
@@ -1036,6 +1052,43 @@
         <span class="n">residsq_sum</span> <span class="o">/=</span> <span class="n">scale</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">dep_params</span> <span class="o">=</span> <span class="n">residsq_sum</span> <span class="o">/</span> <span class="p">(</span><span class="n">fsum2</span> <span class="o">*</span> <span class="p">(</span><span class="n">n_pairs</span> <span class="o">-</span> <span class="n">ddof</span><span class="p">)</span> <span class="o">/</span> <span class="nb">float</span><span class="p">(</span><span class="n">n_pairs</span><span class="p">))</span></div>
 
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_update_maee</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Leverage-adjusted (MAEE) update."""</span>
+        <span class="n">model</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span>
+        <span class="k">if</span> <span class="n">model</span><span class="o">.</span><span class="n">weights</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span>
+                <span class="s2">"bias_correction is not available with GEE weights"</span>
+            <span class="p">)</span>
+        <span class="n">varfunc</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">family</span><span class="o">.</span><span class="n">variance</span>
+
+        <span class="c1"># leverage H = D B^{-1} D' V^{-1} at the current dep_params</span>
+        <span class="n">dmats</span><span class="p">,</span> <span class="n">vinv_ds</span><span class="p">,</span> <span class="n">bmat</span> <span class="o">=</span> <span class="p">[],</span> <span class="p">[],</span> <span class="mi">0</span>
+        <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">num_group</span><span class="p">):</span>
+            <span class="n">expval</span><span class="p">,</span> <span class="n">lpr</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">cached_means</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
+            <span class="n">dmat</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">mean_deriv</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">exog_li</span><span class="p">[</span><span class="n">i</span><span class="p">],</span> <span class="n">lpr</span><span class="p">)</span>
+            <span class="n">sdev</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">varfunc</span><span class="p">(</span><span class="n">expval</span><span class="p">))</span>
+            <span class="n">vinv_d</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">covariance_matrix_solve</span><span class="p">(</span><span class="n">expval</span><span class="p">,</span> <span class="n">i</span><span class="p">,</span> <span class="n">sdev</span><span class="p">,</span> <span class="p">(</span><span class="n">dmat</span><span class="p">,))[</span><span class="mi">0</span><span class="p">]</span>
+            <span class="n">dmats</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">dmat</span><span class="p">)</span>
+            <span class="n">vinv_ds</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">vinv_d</span><span class="p">)</span>
+            <span class="n">bmat</span> <span class="o">+=</span> <span class="n">dmat</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">vinv_d</span>
+        <span class="n">bmati</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">bmat</span><span class="p">)</span>
+
+        <span class="n">diag_sum</span><span class="p">,</span> <span class="n">pair_sum</span><span class="p">,</span> <span class="n">n_pairs</span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span>
+        <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">num_group</span><span class="p">):</span>
+            <span class="n">expval</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">cached_means</span><span class="p">[</span><span class="n">i</span><span class="p">]</span>
+            <span class="n">sdev</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">varfunc</span><span class="p">(</span><span class="n">expval</span><span class="p">))</span>
+            <span class="n">resid</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">endog_li</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">-</span> <span class="n">expval</span>
+            <span class="n">hmat</span> <span class="o">=</span> <span class="n">dmats</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">@</span> <span class="n">bmati</span> <span class="o">@</span> <span class="n">vinv_ds</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">T</span>
+            <span class="n">aresid</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">resid</span><span class="p">))</span> <span class="o">-</span> <span class="n">hmat</span><span class="p">,</span> <span class="n">resid</span><span class="p">)</span>
+            <span class="c1"># adjusted products, (I - H)^{-1} e e', for Pearson residuals</span>
+            <span class="n">amat</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">outer</span><span class="p">(</span><span class="n">aresid</span> <span class="o">/</span> <span class="n">sdev</span><span class="p">,</span> <span class="n">resid</span> <span class="o">/</span> <span class="n">sdev</span><span class="p">)</span>
+            <span class="n">diag_sum</span> <span class="o">+=</span> <span class="n">np</span><span class="o">.</span><span class="n">trace</span><span class="p">(</span><span class="n">amat</span><span class="p">)</span>
+            <span class="n">pair_sum</span> <span class="o">+=</span> <span class="n">np</span><span class="o">.</span><span class="n">triu</span><span class="p">(</span><span class="n">amat</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+            <span class="n">n_pairs</span> <span class="o">+=</span> <span class="mf">0.5</span> <span class="o">*</span> <span class="nb">len</span><span class="p">(</span><span class="n">resid</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">resid</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
+
+        <span class="n">scale</span> <span class="o">=</span> <span class="n">diag_sum</span> <span class="o">/</span> <span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">nobs</span> <span class="o">-</span> <span class="n">model</span><span class="o">.</span><span class="n">ddof_scale</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">dep_params</span> <span class="o">=</span> <span class="n">pair_sum</span> <span class="o">/</span> <span class="p">(</span><span class="n">scale</span> <span class="o">*</span> <span class="n">n_pairs</span><span class="p">)</span>
 
 <div class="viewcode-block" id="Exchangeable.covariance_matrix">
 <a class="viewcode-back" href="../../../generated/statsmodels.genmod.cov_struct.Exchangeable.covariance_matrix.html#statsmodels.genmod.cov_struct.Exchangeable.covariance_matrix">[docs]</a>
