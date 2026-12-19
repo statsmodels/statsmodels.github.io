@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.discrete.conditional_models &#8212; statsmodels 0.16.0 (+6792)</title>
+    <title>statsmodels.discrete.conditional_models &#8212; statsmodels 0.16.0 (+6808)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+6792)" />
+  <meta name="docsearch:version" content="0.16.0 (+6808)" />
     <meta name="docbuild:last-update" content="Dec 19, 2026"/>
   
     
@@ -568,7 +568,7 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">logsumexp</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">expit</span><span class="p">,</span> <span class="n">logsumexp</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">statsmodels.base.model</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">base</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">statsmodels.base.wrapper</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">wrap</span>
@@ -988,6 +988,17 @@
 <span class="sd">    missing : {'none', 'drop', 'raise'}, optional</span>
 <span class="sd">        If 'none', no nan checking is done. If 'drop', any observations</span>
 <span class="sd">        with nans are dropped. If 'raise', an error is raised.</span>
+
+<span class="sd">    Notes</span>
+<span class="sd">    -----</span>
+<span class="sd">    The conditional likelihood of a group sums over all subsets of its</span>
+<span class="sd">    observations with the observed number of events. The sum is computed in</span>
+<span class="sd">    logs by a recursion over the observations of the group, so that groups</span>
+<span class="sd">    of any size can be used.</span>
+
+<span class="sd">    .. versionchanged:: 0.16.0</span>
+
+<span class="sd">       Groups of about 1000 or more observations raised a RecursionError.</span>
 <span class="sd">    """</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">endog</span><span class="p">,</span> <span class="n">exog</span><span class="p">,</span> <span class="n">missing</span><span class="o">=</span><span class="s2">"none"</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
@@ -1000,6 +1011,19 @@
 
         <span class="bp">self</span><span class="o">.</span><span class="n">K</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
         <span class="c1"># i.e., self.k_params, for compatibility with MNLogit</span>
+
+        <span class="n">offsets</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"_offset_grp"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_pair_contrasts</span> <span class="o">=</span> <span class="p">[</span><span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">_n_groups</span>
+        <span class="k">for</span> <span class="n">grp</span><span class="p">,</span> <span class="n">size</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_groupsize</span><span class="p">):</span>
+            <span class="k">if</span> <span class="n">size</span> <span class="o">==</span> <span class="mi">2</span><span class="p">:</span>
+                <span class="n">success</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_endog_grp</span><span class="p">[</span><span class="n">grp</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span>
+                <span class="n">failure</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">success</span>
+                <span class="n">x</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_exog_grp</span><span class="p">[</span><span class="n">grp</span><span class="p">]</span>
+                <span class="n">offset_diff</span> <span class="o">=</span> <span class="mf">0.0</span>
+                <span class="k">if</span> <span class="n">offsets</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="n">ofs</span> <span class="o">=</span> <span class="n">offsets</span><span class="p">[</span><span class="n">grp</span><span class="p">]</span>
+                    <span class="n">offset_diff</span> <span class="o">=</span> <span class="n">ofs</span><span class="p">[</span><span class="n">success</span><span class="p">]</span> <span class="o">-</span> <span class="n">ofs</span><span class="p">[</span><span class="n">failure</span><span class="p">]</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_pair_contrasts</span><span class="p">[</span><span class="n">grp</span><span class="p">]</span> <span class="o">=</span> <span class="n">x</span><span class="p">[</span><span class="n">success</span><span class="p">]</span> <span class="o">-</span> <span class="n">x</span><span class="p">[</span><span class="n">failure</span><span class="p">],</span> <span class="n">offset_diff</span>
 
 <div class="viewcode-block" id="ConditionalLogit.loglike">
 <a class="viewcode-back" href="../../../generated/statsmodels.discrete.conditional_models.ConditionalLogit.loglike.html#statsmodels.discrete.conditional_models.ConditionalLogit.loglike">[docs]</a>
@@ -1050,99 +1074,95 @@
         <span class="k">return</span> <span class="n">score</span></div>
 
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">_denom</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">grp</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">ofs</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_group_log_weights</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">grp</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
+        <span class="n">x</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_exog_grp</span><span class="p">[</span><span class="n">grp</span><span class="p">]</span>
+        <span class="n">n_selected</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_n1</span><span class="p">[</span><span class="n">grp</span><span class="p">])</span>
+        <span class="n">sign</span> <span class="o">=</span> <span class="mi">1</span>
+        <span class="k">if</span> <span class="n">n_selected</span> <span class="o">&gt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">-</span> <span class="n">n_selected</span><span class="p">:</span>
+            <span class="c1"># Selecting failures with negated weights gives the same likelihood.</span>
+            <span class="n">sign</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span>
+            <span class="n">n_selected</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">-</span> <span class="n">n_selected</span>
 
-        <span class="k">if</span> <span class="n">ofs</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="n">ofs</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="n">eta</span> <span class="o">=</span> <span class="n">sign</span> <span class="o">*</span> <span class="p">(</span><span class="n">x</span> <span class="o">@</span> <span class="n">params</span><span class="p">)</span>
+        <span class="n">offsets</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"_offset_grp"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">offsets</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">ofs</span> <span class="o">=</span> <span class="n">sign</span> <span class="o">*</span> <span class="n">offsets</span><span class="p">[</span><span class="n">grp</span><span class="p">]</span>
+            <span class="n">offset_center</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_log_weight_center</span><span class="p">(</span><span class="n">ofs</span><span class="p">,</span> <span class="n">n_selected</span><span class="p">)</span>
+            <span class="n">eta</span> <span class="o">=</span> <span class="n">eta</span> <span class="o">+</span> <span class="p">(</span><span class="n">ofs</span> <span class="o">-</span> <span class="n">offset_center</span><span class="p">)</span>
 
-        <span class="n">exb</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_exog_grp</span><span class="p">[</span><span class="n">grp</span><span class="p">],</span> <span class="n">params</span><span class="p">)</span> <span class="o">+</span> <span class="n">ofs</span><span class="p">)</span>
+        <span class="n">eta</span> <span class="o">=</span> <span class="n">eta</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">_log_weight_center</span><span class="p">(</span><span class="n">eta</span><span class="p">,</span> <span class="n">n_selected</span><span class="p">)</span>
+        <span class="n">selected</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_endog_grp</span><span class="p">[</span><span class="n">grp</span><span class="p">])</span> <span class="o">==</span> <span class="p">(</span><span class="n">sign</span> <span class="o">==</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">x</span><span class="p">,</span> <span class="n">eta</span><span class="p">,</span> <span class="n">n_selected</span><span class="p">,</span> <span class="n">selected</span><span class="p">,</span> <span class="n">sign</span>
 
-        <span class="c1"># In the recursions, f may be called multiple times with the</span>
-        <span class="c1"># same arguments, so we memoize the results.</span>
-        <span class="n">memo</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="nd">@staticmethod</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_log_weight_center</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">n_selected</span><span class="p">):</span>
+        <span class="c1"># The largest value controls the singleton normalizer. With more than</span>
+        <span class="c1"># one selection, keep ordinary weights near zero even with an outlier.</span>
+        <span class="k">if</span> <span class="n">n_selected</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">values</span><span class="o">.</span><span class="n">max</span><span class="p">()</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">values</span><span class="o">.</span><span class="n">min</span><span class="p">(),</span> <span class="n">values</span><span class="o">.</span><span class="n">max</span><span class="p">())</span>
 
-        <span class="k">def</span><span class="w"> </span><span class="nf">f</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">k</span><span class="p">):</span>
-            <span class="k">if</span> <span class="n">t</span> <span class="o">&lt;</span> <span class="n">k</span><span class="p">:</span>
-                <span class="k">return</span> <span class="mi">0</span>
-            <span class="k">if</span> <span class="n">k</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
-                <span class="k">return</span> <span class="mi">1</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_log_normalizer</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">eta</span><span class="p">,</span> <span class="n">n_selected</span><span class="p">,</span> <span class="n">x</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">n_selected</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="c1"># eta is shifted to a maximum of 0, the weights do not overflow.</span>
+            <span class="c1"># scipy's logsumexp is slow for the many small groups of matched</span>
+            <span class="c1"># data.</span>
+            <span class="n">weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">eta</span><span class="p">)</span>
+            <span class="n">total</span> <span class="o">=</span> <span class="n">weights</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+            <span class="n">mean</span> <span class="o">=</span> <span class="kc">None</span> <span class="k">if</span> <span class="n">x</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">weights</span> <span class="o">@</span> <span class="n">x</span> <span class="o">/</span> <span class="n">total</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">total</span><span class="p">),</span> <span class="n">mean</span>
 
-            <span class="k">try</span><span class="p">:</span>
-                <span class="k">return</span> <span class="n">memo</span><span class="p">[(</span><span class="n">t</span><span class="p">,</span> <span class="n">k</span><span class="p">)]</span>
-            <span class="k">except</span> <span class="ne">KeyError</span><span class="p">:</span>
-                <span class="k">pass</span>
+        <span class="n">log_mass</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">n_selected</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">inf</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">eta</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span>
+        <span class="n">log_mass</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="k">if</span> <span class="n">x</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">mean</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">n_selected</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_params</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">eta</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span>
 
-            <span class="n">v</span> <span class="o">=</span> <span class="n">f</span><span class="p">(</span><span class="n">t</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">k</span><span class="p">)</span> <span class="o">+</span> <span class="n">f</span><span class="p">(</span><span class="n">t</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">k</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">exb</span><span class="p">[</span><span class="n">t</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span>
-            <span class="n">memo</span><span class="p">[(</span><span class="n">t</span><span class="p">,</span> <span class="n">k</span><span class="p">)]</span> <span class="o">=</span> <span class="n">v</span>
+        <span class="n">nobs</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">eta</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">t</span><span class="p">,</span> <span class="n">log_weight</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">eta</span><span class="p">,</span> <span class="mi">1</span><span class="p">):</span>
+            <span class="c1"># Retain reachable counts that can still reach the final subset size.</span>
+            <span class="n">lower</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">n_selected</span> <span class="o">-</span> <span class="n">nobs</span> <span class="o">+</span> <span class="n">t</span><span class="p">)</span>
+            <span class="n">upper</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">n_selected</span><span class="p">)</span>
+            <span class="n">count</span> <span class="o">=</span> <span class="nb">slice</span><span class="p">(</span><span class="n">lower</span><span class="p">,</span> <span class="n">upper</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+            <span class="n">previous</span> <span class="o">=</span> <span class="nb">slice</span><span class="p">(</span><span class="n">lower</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">upper</span><span class="p">)</span>
+            <span class="n">skip</span> <span class="o">=</span> <span class="n">log_mass</span><span class="p">[</span><span class="n">count</span><span class="p">]</span>
+            <span class="n">take</span> <span class="o">=</span> <span class="n">log_mass</span><span class="p">[</span><span class="n">previous</span><span class="p">]</span> <span class="o">+</span> <span class="n">log_weight</span>
+            <span class="n">total</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">logaddexp</span><span class="p">(</span><span class="n">skip</span><span class="p">,</span> <span class="n">take</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">x</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="c1"># Propagate the conditional mean of the covariate sum.</span>
+                <span class="n">mean</span><span class="p">[</span><span class="n">count</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+                    <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">skip</span> <span class="o">-</span> <span class="n">total</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="n">mean</span><span class="p">[</span><span class="n">count</span><span class="p">]</span>
+                    <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">take</span> <span class="o">-</span> <span class="n">total</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="p">(</span><span class="n">mean</span><span class="p">[</span><span class="n">previous</span><span class="p">]</span> <span class="o">+</span> <span class="n">x</span><span class="p">[</span><span class="n">t</span> <span class="o">-</span> <span class="mi">1</span><span class="p">])</span>
+                <span class="p">)</span>
+            <span class="n">log_mass</span><span class="p">[</span><span class="n">count</span><span class="p">]</span> <span class="o">=</span> <span class="n">total</span>
 
-            <span class="k">return</span> <span class="n">v</span>
-
-        <span class="k">return</span> <span class="n">f</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_groupsize</span><span class="p">[</span><span class="n">grp</span><span class="p">],</span> <span class="bp">self</span><span class="o">.</span><span class="n">_n1</span><span class="p">[</span><span class="n">grp</span><span class="p">])</span>
-
-    <span class="k">def</span><span class="w"> </span><span class="nf">_denom_grad</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">grp</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">ofs</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
-
-        <span class="k">if</span> <span class="n">ofs</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="n">ofs</span> <span class="o">=</span> <span class="mi">0</span>
-
-        <span class="n">ex</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_exog_grp</span><span class="p">[</span><span class="n">grp</span><span class="p">]</span>
-        <span class="n">exb</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">ex</span><span class="p">,</span> <span class="n">params</span><span class="p">)</span> <span class="o">+</span> <span class="n">ofs</span><span class="p">)</span>
-
-        <span class="c1"># s may be called multiple times in the recursions with the</span>
-        <span class="c1"># same arguments, so memoize the results.</span>
-        <span class="n">memo</span> <span class="o">=</span> <span class="p">{}</span>
-
-        <span class="k">def</span><span class="w"> </span><span class="nf">s</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">k</span><span class="p">):</span>
-
-            <span class="k">if</span> <span class="n">t</span> <span class="o">&lt;</span> <span class="n">k</span><span class="p">:</span>
-                <span class="k">return</span> <span class="mi">0</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">k_params</span><span class="p">)</span>
-            <span class="k">if</span> <span class="n">k</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
-                <span class="k">return</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">0</span>
-
-            <span class="k">try</span><span class="p">:</span>
-                <span class="k">return</span> <span class="n">memo</span><span class="p">[(</span><span class="n">t</span><span class="p">,</span> <span class="n">k</span><span class="p">)]</span>
-            <span class="k">except</span> <span class="ne">KeyError</span><span class="p">:</span>
-                <span class="k">pass</span>
-
-            <span class="n">h</span> <span class="o">=</span> <span class="n">exb</span><span class="p">[</span><span class="n">t</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span>
-            <span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="o">=</span> <span class="n">s</span><span class="p">(</span><span class="n">t</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">k</span><span class="p">)</span>
-            <span class="n">c</span><span class="p">,</span> <span class="n">e</span> <span class="o">=</span> <span class="n">s</span><span class="p">(</span><span class="n">t</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">k</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
-            <span class="n">d</span> <span class="o">=</span> <span class="n">c</span> <span class="o">*</span> <span class="n">h</span> <span class="o">*</span> <span class="n">ex</span><span class="p">[</span><span class="n">t</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="p">:]</span>
-
-            <span class="n">u</span><span class="p">,</span> <span class="n">v</span> <span class="o">=</span> <span class="n">a</span> <span class="o">+</span> <span class="n">c</span> <span class="o">*</span> <span class="n">h</span><span class="p">,</span> <span class="n">b</span> <span class="o">+</span> <span class="n">d</span> <span class="o">+</span> <span class="n">e</span> <span class="o">*</span> <span class="n">h</span>
-            <span class="n">memo</span><span class="p">[(</span><span class="n">t</span><span class="p">,</span> <span class="n">k</span><span class="p">)]</span> <span class="o">=</span> <span class="p">(</span><span class="n">u</span><span class="p">,</span> <span class="n">v</span><span class="p">)</span>
-
-            <span class="k">return</span> <span class="n">u</span><span class="p">,</span> <span class="n">v</span>
-
-        <span class="k">return</span> <span class="n">s</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_groupsize</span><span class="p">[</span><span class="n">grp</span><span class="p">],</span> <span class="bp">self</span><span class="o">.</span><span class="n">_n1</span><span class="p">[</span><span class="n">grp</span><span class="p">])</span>
+        <span class="k">return</span> <span class="n">log_mass</span><span class="p">[</span><span class="n">n_selected</span><span class="p">],</span> <span class="kc">None</span> <span class="k">if</span> <span class="n">x</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">mean</span><span class="p">[</span><span class="n">n_selected</span><span class="p">]</span>
 
 <div class="viewcode-block" id="ConditionalLogit.loglike_grp">
 <a class="viewcode-back" href="../../../generated/statsmodels.discrete.conditional_models.ConditionalLogit.loglike_grp.html#statsmodels.discrete.conditional_models.ConditionalLogit.loglike_grp">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="nf">loglike_grp</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">grp</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
+        <span class="n">pair</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_pair_contrasts</span><span class="p">[</span><span class="n">grp</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">pair</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">contrast</span><span class="p">,</span> <span class="n">offset_diff</span> <span class="o">=</span> <span class="n">pair</span>
+            <span class="n">delta</span> <span class="o">=</span> <span class="n">contrast</span> <span class="o">@</span> <span class="n">params</span> <span class="o">+</span> <span class="n">offset_diff</span>
+            <span class="k">return</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">logaddexp</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="n">delta</span><span class="p">)</span>
 
-        <span class="n">ofs</span> <span class="o">=</span> <span class="kc">None</span>
-        <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"offset"</span><span class="p">):</span>
-            <span class="n">ofs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_offset_grp</span><span class="p">[</span><span class="n">grp</span><span class="p">]</span>
-
-        <span class="n">llg</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_xy</span><span class="p">[</span><span class="n">grp</span><span class="p">],</span> <span class="n">params</span><span class="p">)</span>
-
-        <span class="k">if</span> <span class="n">ofs</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="n">llg</span> <span class="o">+=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_endofs</span><span class="p">[</span><span class="n">grp</span><span class="p">]</span>
-
-        <span class="n">llg</span> <span class="o">-=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_denom</span><span class="p">(</span><span class="n">grp</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">ofs</span><span class="p">))</span>
-
-        <span class="k">return</span> <span class="n">llg</span></div>
+        <span class="n">_</span><span class="p">,</span> <span class="n">eta</span><span class="p">,</span> <span class="n">n_selected</span><span class="p">,</span> <span class="n">selected</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_group_log_weights</span><span class="p">(</span><span class="n">grp</span><span class="p">,</span> <span class="n">params</span><span class="p">)</span>
+        <span class="n">log_z</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_log_normalizer</span><span class="p">(</span><span class="n">eta</span><span class="p">,</span> <span class="n">n_selected</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">eta</span><span class="p">[</span><span class="n">selected</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">-</span> <span class="n">log_z</span></div>
 
 
 <div class="viewcode-block" id="ConditionalLogit.score_grp">
 <a class="viewcode-back" href="../../../generated/statsmodels.discrete.conditional_models.ConditionalLogit.score_grp.html#statsmodels.discrete.conditional_models.ConditionalLogit.score_grp">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="nf">score_grp</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">grp</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
+        <span class="n">pair</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_pair_contrasts</span><span class="p">[</span><span class="n">grp</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">pair</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">contrast</span><span class="p">,</span> <span class="n">offset_diff</span> <span class="o">=</span> <span class="n">pair</span>
+            <span class="n">delta</span> <span class="o">=</span> <span class="n">contrast</span> <span class="o">@</span> <span class="n">params</span> <span class="o">+</span> <span class="n">offset_diff</span>
+            <span class="k">return</span> <span class="n">expit</span><span class="p">(</span><span class="o">-</span><span class="n">delta</span><span class="p">)</span> <span class="o">*</span> <span class="n">contrast</span>
 
-        <span class="n">ofs</span> <span class="o">=</span> <span class="mi">0</span>
-        <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"offset"</span><span class="p">):</span>
-            <span class="n">ofs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_offset_grp</span><span class="p">[</span><span class="n">grp</span><span class="p">]</span>
-
-        <span class="n">d</span><span class="p">,</span> <span class="n">h</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_denom_grad</span><span class="p">(</span><span class="n">grp</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">ofs</span><span class="p">)</span>
-        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_xy</span><span class="p">[</span><span class="n">grp</span><span class="p">]</span> <span class="o">-</span> <span class="n">h</span> <span class="o">/</span> <span class="n">d</span></div>
+        <span class="n">x</span><span class="p">,</span> <span class="n">eta</span><span class="p">,</span> <span class="n">n_selected</span><span class="p">,</span> <span class="n">selected</span><span class="p">,</span> <span class="n">sign</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_group_log_weights</span><span class="p">(</span><span class="n">grp</span><span class="p">,</span> <span class="n">params</span><span class="p">)</span>
+        <span class="n">_</span><span class="p">,</span> <span class="n">mean</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_log_normalizer</span><span class="p">(</span><span class="n">eta</span><span class="p">,</span> <span class="n">n_selected</span><span class="p">,</span> <span class="n">x</span><span class="o">=</span><span class="n">x</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">sign</span> <span class="o">*</span> <span class="p">(</span><span class="n">x</span><span class="p">[</span><span class="n">selected</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span> <span class="o">-</span> <span class="n">mean</span><span class="p">)</span></div>
 </div>
 
 
