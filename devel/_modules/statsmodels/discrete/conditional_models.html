@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.discrete.conditional_models &#8212; statsmodels 0.16.0 (+6914)</title>
+    <title>statsmodels.discrete.conditional_models &#8212; statsmodels 0.16.0 (+6919)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+6914)" />
+  <meta name="docsearch:version" content="0.16.0 (+6919)" />
     <meta name="docbuild:last-update" content="Dec 19, 2026"/>
   
     
@@ -1025,6 +1025,40 @@
                     <span class="n">offset_diff</span> <span class="o">=</span> <span class="n">ofs</span><span class="p">[</span><span class="n">success</span><span class="p">]</span> <span class="o">-</span> <span class="n">ofs</span><span class="p">[</span><span class="n">failure</span><span class="p">]</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">_pair_contrasts</span><span class="p">[</span><span class="n">grp</span><span class="p">]</span> <span class="o">=</span> <span class="n">x</span><span class="p">[</span><span class="n">success</span><span class="p">]</span> <span class="o">-</span> <span class="n">x</span><span class="p">[</span><span class="n">failure</span><span class="p">],</span> <span class="n">offset_diff</span>
 
+        <span class="c1"># The likelihood of a group with one event is a softmax over its</span>
+        <span class="c1"># observations. Batch these very common small groups by group size.</span>
+        <span class="n">single_groups</span> <span class="o">=</span> <span class="n">collections</span><span class="o">.</span><span class="n">defaultdict</span><span class="p">(</span><span class="nb">list</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_unbatched_groups</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="k">for</span> <span class="n">g</span><span class="p">,</span> <span class="n">size</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_groupsize</span><span class="p">):</span>
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_n1</span><span class="p">[</span><span class="n">g</span><span class="p">]</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+                <span class="n">single_groups</span><span class="p">[</span><span class="n">size</span><span class="p">]</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">g</span><span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_unbatched_groups</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">g</span><span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_single_batches</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="k">for</span> <span class="n">size</span><span class="p">,</span> <span class="n">groups</span> <span class="ow">in</span> <span class="n">single_groups</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+            <span class="c1"># Bound each design/offset batch to about 512 KiB for float64.</span>
+            <span class="n">batch_size</span> <span class="o">=</span> <span class="mi">65536</span> <span class="o">//</span> <span class="p">(</span><span class="n">size</span> <span class="o">*</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">K</span> <span class="o">+</span> <span class="mi">1</span><span class="p">))</span>
+            <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">groups</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="ow">or</span> <span class="n">batch_size</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_unbatched_groups</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">groups</span><span class="p">)</span>
+                <span class="k">continue</span>
+            <span class="k">for</span> <span class="n">start</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">groups</span><span class="p">),</span> <span class="n">batch_size</span><span class="p">):</span>
+                <span class="n">indices</span> <span class="o">=</span> <span class="n">groups</span><span class="p">[</span><span class="n">start</span> <span class="p">:</span> <span class="n">start</span> <span class="o">+</span> <span class="n">batch_size</span><span class="p">]</span>
+                <span class="n">design</span><span class="p">,</span> <span class="n">offsets_batch</span> <span class="o">=</span> <span class="p">[],</span> <span class="p">[]</span>
+                <span class="k">for</span> <span class="n">g</span> <span class="ow">in</span> <span class="n">indices</span><span class="p">:</span>
+                    <span class="n">reference</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">argmax</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_endog_grp</span><span class="p">[</span><span class="n">g</span><span class="p">]))</span>
+                    <span class="n">exog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_exog_grp</span><span class="p">[</span><span class="n">g</span><span class="p">]</span>
+                    <span class="n">design</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">exog</span> <span class="o">-</span> <span class="n">exog</span><span class="p">[</span><span class="n">reference</span><span class="p">])</span>
+                    <span class="k">if</span> <span class="n">offsets</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                        <span class="n">offset</span> <span class="o">=</span> <span class="n">offsets</span><span class="p">[</span><span class="n">g</span><span class="p">]</span>
+                        <span class="n">offsets_batch</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">offset</span> <span class="o">-</span> <span class="n">offset</span><span class="p">[</span><span class="n">reference</span><span class="p">])</span>
+                    <span class="k">else</span><span class="p">:</span>
+                        <span class="n">offsets_batch</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">size</span><span class="p">))</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_single_batches</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
+                    <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">design</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">offsets_batch</span><span class="p">))</span>
+                <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_unbatched_groups</span><span class="o">.</span><span class="n">sort</span><span class="p">()</span>
+
 <div class="viewcode-block" id="ConditionalLogit.loglike">
 <a class="viewcode-back" href="../../../generated/statsmodels.discrete.conditional_models.ConditionalLogit.loglike.html#statsmodels.discrete.conditional_models.ConditionalLogit.loglike">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="nf">loglike</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
@@ -1043,8 +1077,12 @@
 <span class="sd">            groups.</span>
 <span class="sd">        """</span>
 
+        <span class="n">params</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="s2">"params"</span><span class="p">,</span> <span class="n">ndim</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
         <span class="n">ll</span> <span class="o">=</span> <span class="mi">0</span>
-        <span class="k">for</span> <span class="n">g</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_endog_grp</span><span class="p">)):</span>
+        <span class="k">for</span> <span class="n">design</span><span class="p">,</span> <span class="n">offset</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_single_batches</span><span class="p">:</span>
+            <span class="n">linear</span> <span class="o">=</span> <span class="n">design</span> <span class="o">@</span> <span class="n">params</span> <span class="o">+</span> <span class="n">offset</span>
+            <span class="n">ll</span> <span class="o">-=</span> <span class="n">logsumexp</span><span class="p">(</span><span class="n">linear</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+        <span class="k">for</span> <span class="n">g</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_unbatched_groups</span><span class="p">:</span>
             <span class="n">ll</span> <span class="o">+=</span> <span class="bp">self</span><span class="o">.</span><span class="n">loglike_grp</span><span class="p">(</span><span class="n">g</span><span class="p">,</span> <span class="n">params</span><span class="p">)</span>
 
         <span class="k">return</span> <span class="n">ll</span></div>
@@ -1067,8 +1105,15 @@
 <span class="sd">            The score vector at `params`, summed over all groups.</span>
 <span class="sd">        """</span>
 
+        <span class="n">params</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="s2">"params"</span><span class="p">,</span> <span class="n">ndim</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
         <span class="n">score</span> <span class="o">=</span> <span class="mi">0</span>
-        <span class="k">for</span> <span class="n">g</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_n_groups</span><span class="p">):</span>
+        <span class="k">for</span> <span class="n">design</span><span class="p">,</span> <span class="n">offset</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_single_batches</span><span class="p">:</span>
+            <span class="n">linear</span> <span class="o">=</span> <span class="n">design</span> <span class="o">@</span> <span class="n">params</span> <span class="o">+</span> <span class="n">offset</span>
+            <span class="n">shifted</span> <span class="o">=</span> <span class="n">linear</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">linear</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">keepdims</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="n">weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">shifted</span><span class="p">)</span>
+            <span class="n">weights</span> <span class="o">/=</span> <span class="n">weights</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">keepdims</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="n">score</span> <span class="o">-=</span> <span class="n">np</span><span class="o">.</span><span class="n">einsum</span><span class="p">(</span><span class="s2">"ij,ijk-&gt;k"</span><span class="p">,</span> <span class="n">weights</span><span class="p">,</span> <span class="n">design</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">g</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_unbatched_groups</span><span class="p">:</span>
             <span class="n">score</span> <span class="o">+=</span> <span class="bp">self</span><span class="o">.</span><span class="n">score_grp</span><span class="p">(</span><span class="n">g</span><span class="p">,</span> <span class="n">params</span><span class="p">)</span>
 
         <span class="k">return</span> <span class="n">score</span></div>
