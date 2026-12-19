@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.discrete.discrete_model &#8212; statsmodels 0.16.0 (+6864)</title>
+    <title>statsmodels.discrete.discrete_model &#8212; statsmodels 0.16.0 (+6878)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+6864)" />
+  <meta name="docsearch:version" content="0.16.0 (+6878)" />
     <meta name="docbuild:last-update" content="Dec 19, 2026"/>
   
     
@@ -590,6 +590,7 @@
 
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">functools</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">math</span><span class="w"> </span><span class="kn">import</span> <span class="n">comb</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -620,7 +621,7 @@
     <span class="n">PerfectSeparationWarning</span><span class="p">,</span>
     <span class="n">SpecificationWarning</span><span class="p">,</span>
 <span class="p">)</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">array_like</span><span class="p">,</span> <span class="n">string_like</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">array_like</span><span class="p">,</span> <span class="n">bool_like</span><span class="p">,</span> <span class="n">string_like</span>
 
 <span class="k">try</span><span class="p">:</span>
     <span class="kn">import</span><span class="w"> </span><span class="nn">cvxopt</span>  <span class="c1"># noqa:F401</span>
@@ -812,6 +813,23 @@
         <span class="k">return</span> <span class="n">hess</span>
 
     <span class="k">return</span> <span class="n">wrapper</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_log_alpha_start_params</span><span class="p">(</span><span class="n">start_params</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Copy start_params with the last element, alpha, replaced by log(alpha)</span>
+
+<span class="sd">    For the fits of NegativeBinomialP and ZeroInflatedNegativeBinomialP that</span>
+<span class="sd">    optimize over log(alpha).</span>
+<span class="sd">    """</span>
+    <span class="n">start_params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">start_params</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">,</span> <span class="n">copy</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">start_params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"alpha, the last element of start_params, must be positive when "</span>
+            <span class="s2">"the fit optimizes over log(alpha)"</span>
+        <span class="p">)</span>
+    <span class="n">start_params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">start_params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+    <span class="k">return</span> <span class="n">start_params</span>
 
 
 <span class="c1"># Private Model Classes</span>
@@ -4720,6 +4738,91 @@
 <span class="c1">#</span>
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_nbinom_poisson_expansion</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="n">Q</span><span class="p">,</span> <span class="n">deriv</span><span class="o">=</span><span class="mi">2</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Evaluate NB likelihood derivatives close to the Poisson boundary.</span>
+
+<span class="sd">    Returns a mask and, for the selected observations, the log likelihood,</span>
+<span class="sd">    derivatives with respect to eta=log(mu) and alpha, and their three second</span>
+<span class="sd">    derivatives.  Q is zero for NB2, one for NB1, and 2-p for NB-P.</span>
+<span class="sd">    With deriv=0, only</span>
+<span class="sd">    the likelihood is evaluated and returned.</span>
+
+<span class="sd">    Expanding log(Gamma(r+y)/Gamma(r)) - y*log(r), r=mu**Q/alpha,</span>
+<span class="sd">    gives power sums S_k(y)=sum(j**k, j=0,...,y-1).  Combining that expansion</span>
+<span class="sd">    with log1p(mu/r) before differentiation avoids the cancelling inverse</span>
+<span class="sd">    powers of alpha in the usual digamma/trigamma formulas.  The Bernoulli</span>
+<span class="sd">    polynomial expression also covers noninteger responses.</span>
+
+<span class="sd">    The expansion parameter is bounded by 0.01 and ten terms are retained.</span>
+<span class="sd">    Scaling the power sums and means first avoids large intermediate powers.</span>
+<span class="sd">    The scale is purely algebraic; derivatives include the mu dependence of r.</span>
+<span class="sd">    """</span>
+    <span class="n">scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">y</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">mu</span><span class="p">)))</span>
+    <span class="n">a_scale</span> <span class="o">=</span> <span class="n">scale</span> <span class="o">/</span> <span class="n">mu</span><span class="o">**</span><span class="n">Q</span>
+    <span class="n">a</span> <span class="o">=</span> <span class="n">alpha</span> <span class="o">*</span> <span class="n">a_scale</span>
+    <span class="n">mask</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">real</span><span class="p">(</span><span class="n">alpha</span><span class="p">)</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">a</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mf">0.01</span><span class="p">)</span>
+    <span class="n">y</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">scale</span><span class="p">,</span> <span class="n">a_scale</span><span class="p">,</span> <span class="n">a</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="n">value</span><span class="p">[</span><span class="n">mask</span><span class="p">]</span> <span class="k">for</span> <span class="n">value</span> <span class="ow">in</span> <span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">scale</span><span class="p">,</span> <span class="n">a_scale</span><span class="p">,</span> <span class="n">a</span><span class="p">)</span>
+    <span class="p">)</span>
+    <span class="n">dtype</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">result_type</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="nb">float</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">mask</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+        <span class="k">return</span> <span class="n">mask</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">((</span><span class="mi">6</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">dtype</span><span class="p">)</span>
+
+    <span class="c1"># B_1=-1/2 is the convention for summing j=0,...,y-1.</span>
+    <span class="n">bernoulli</span> <span class="o">=</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mf">0.5</span><span class="p">,</span> <span class="mi">1</span> <span class="o">/</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">30</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span> <span class="o">/</span> <span class="mi">42</span><span class="p">,</span>
+                 <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span> <span class="o">/</span> <span class="mi">30</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">5</span> <span class="o">/</span> <span class="mi">66</span><span class="p">)</span>
+    <span class="n">ratio_y</span><span class="p">,</span> <span class="n">ratio_mu</span><span class="p">,</span> <span class="n">inv_scale</span> <span class="o">=</span> <span class="n">y</span> <span class="o">/</span> <span class="n">scale</span><span class="p">,</span> <span class="n">mu</span> <span class="o">/</span> <span class="n">scale</span><span class="p">,</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">scale</span>
+    <span class="n">powers_y</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">ratio_y</span><span class="o">**</span><span class="n">j</span> <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">11</span><span class="p">)])</span>
+    <span class="n">powers_scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">inv_scale</span><span class="o">**</span><span class="n">j</span> <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">11</span><span class="p">)])</span>
+    <span class="n">ll</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros_like</span><span class="p">(</span><span class="n">mu</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">dtype</span><span class="p">)</span>
+    <span class="n">d_eta</span> <span class="o">=</span> <span class="n">ll</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+    <span class="n">d_alpha</span> <span class="o">=</span> <span class="n">ll</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+    <span class="n">d_eta_eta</span> <span class="o">=</span> <span class="n">ll</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+    <span class="n">d_eta_alpha</span> <span class="o">=</span> <span class="n">ll</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+    <span class="n">d_alpha_alpha</span> <span class="o">=</span> <span class="n">ll</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+    <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">):</span>
+        <span class="c1"># S_k(y)/scale**k, using Faulhaber's formula.</span>
+        <span class="n">coefficients</span> <span class="o">=</span> <span class="p">[</span><span class="n">comb</span><span class="p">(</span><span class="n">k</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">j</span><span class="p">)</span> <span class="o">*</span> <span class="n">bernoulli</span><span class="p">[</span><span class="n">j</span><span class="p">]</span> <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">k</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)]</span>
+        <span class="n">power_sum</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">einsum</span><span class="p">(</span>
+            <span class="s2">"j,ji,ji-&gt;i"</span><span class="p">,</span> <span class="n">coefficients</span><span class="p">,</span> <span class="n">powers_y</span><span class="p">[</span><span class="n">k</span><span class="p">::</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">powers_scale</span><span class="p">[:</span> <span class="n">k</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span>
+        <span class="p">)</span>
+        <span class="n">power_sum</span> <span class="o">*=</span> <span class="n">y</span> <span class="o">/</span> <span class="p">(</span><span class="n">k</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="n">power_sum</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">((</span><span class="n">y</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="o">|</span> <span class="p">(</span><span class="n">y</span> <span class="o">==</span> <span class="mi">1</span><span class="p">),</span> <span class="mi">0</span><span class="p">,</span> <span class="n">power_sum</span><span class="p">)</span>
+        <span class="n">gamma_term</span> <span class="o">=</span> <span class="n">power_sum</span> <span class="o">/</span> <span class="n">k</span>
+        <span class="n">mean_term</span> <span class="o">=</span> <span class="n">mu</span> <span class="o">*</span> <span class="n">ratio_mu</span><span class="o">**</span><span class="n">k</span> <span class="o">/</span> <span class="p">(</span><span class="n">k</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="n">count_term</span> <span class="o">=</span> <span class="o">-</span><span class="n">y</span> <span class="o">*</span> <span class="n">ratio_mu</span><span class="o">**</span><span class="n">k</span> <span class="o">/</span> <span class="n">k</span>
+        <span class="n">sign</span> <span class="o">=</span> <span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="o">**</span> <span class="p">(</span><span class="n">k</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="n">c</span> <span class="o">=</span> <span class="n">sign</span> <span class="o">*</span> <span class="p">(</span><span class="n">gamma_term</span> <span class="o">+</span> <span class="n">mean_term</span> <span class="o">+</span> <span class="n">count_term</span><span class="p">)</span>
+        <span class="n">ll</span> <span class="o">=</span> <span class="n">ll</span> <span class="o">*</span> <span class="n">a</span> <span class="o">+</span> <span class="n">c</span>
+        <span class="k">if</span> <span class="n">deriv</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">continue</span>
+        <span class="n">e_gamma</span><span class="p">,</span> <span class="n">e_mean</span><span class="p">,</span> <span class="n">e_count</span> <span class="o">=</span> <span class="o">-</span><span class="n">Q</span> <span class="o">*</span> <span class="n">k</span><span class="p">,</span> <span class="mi">1</span> <span class="o">+</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">Q</span><span class="p">)</span> <span class="o">*</span> <span class="n">k</span><span class="p">,</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">Q</span><span class="p">)</span> <span class="o">*</span> <span class="n">k</span>
+        <span class="n">c_eta</span> <span class="o">=</span> <span class="n">sign</span> <span class="o">*</span> <span class="p">(</span>
+            <span class="n">e_gamma</span> <span class="o">*</span> <span class="n">gamma_term</span> <span class="o">+</span> <span class="n">e_mean</span> <span class="o">*</span> <span class="n">mean_term</span> <span class="o">+</span> <span class="n">e_count</span> <span class="o">*</span> <span class="n">count_term</span>
+        <span class="p">)</span>
+        <span class="n">c_eta_eta</span> <span class="o">=</span> <span class="n">sign</span> <span class="o">*</span> <span class="p">(</span>
+            <span class="n">e_gamma</span><span class="o">**</span><span class="mi">2</span> <span class="o">*</span> <span class="n">gamma_term</span> <span class="o">+</span> <span class="n">e_mean</span><span class="o">**</span><span class="mi">2</span> <span class="o">*</span> <span class="n">mean_term</span>
+            <span class="o">+</span> <span class="n">e_count</span><span class="o">**</span><span class="mi">2</span> <span class="o">*</span> <span class="n">count_term</span>
+        <span class="p">)</span>
+        <span class="c1"># Simultaneous Horner evaluation of the polynomial and derivatives.</span>
+        <span class="n">d_eta</span> <span class="o">=</span> <span class="n">d_eta</span> <span class="o">*</span> <span class="n">a</span> <span class="o">+</span> <span class="n">c_eta</span>
+        <span class="n">d_eta_eta</span> <span class="o">=</span> <span class="n">d_eta_eta</span> <span class="o">*</span> <span class="n">a</span> <span class="o">+</span> <span class="n">c_eta_eta</span>
+        <span class="n">d_alpha</span> <span class="o">=</span> <span class="n">d_alpha</span> <span class="o">*</span> <span class="n">a</span> <span class="o">+</span> <span class="n">k</span> <span class="o">*</span> <span class="n">c</span>
+        <span class="n">d_eta_alpha</span> <span class="o">=</span> <span class="n">d_eta_alpha</span> <span class="o">*</span> <span class="n">a</span> <span class="o">+</span> <span class="n">k</span> <span class="o">*</span> <span class="n">c_eta</span>
+        <span class="k">if</span> <span class="n">k</span> <span class="o">&gt;=</span> <span class="mi">2</span><span class="p">:</span>
+            <span class="n">d_alpha_alpha</span> <span class="o">=</span> <span class="n">d_alpha_alpha</span> <span class="o">*</span> <span class="n">a</span> <span class="o">+</span> <span class="n">k</span> <span class="o">*</span> <span class="p">(</span><span class="n">k</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">c</span>
+    <span class="n">gamma_ln</span> <span class="o">=</span> <span class="n">loggamma</span> <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">y</span><span class="p">)</span> <span class="k">else</span> <span class="n">gammaln</span>
+    <span class="n">ll</span> <span class="o">=</span> <span class="n">special</span><span class="o">.</span><span class="n">xlogy</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">mu</span><span class="p">)</span> <span class="o">-</span> <span class="n">mu</span> <span class="o">-</span> <span class="n">gamma_ln</span><span class="p">(</span><span class="n">y</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">+</span> <span class="n">a</span> <span class="o">*</span> <span class="n">ll</span>
+    <span class="k">if</span> <span class="n">deriv</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">mask</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">ll</span><span class="p">])</span>
+    <span class="n">d_eta</span> <span class="o">=</span> <span class="n">y</span> <span class="o">-</span> <span class="n">mu</span> <span class="o">+</span> <span class="n">a</span> <span class="o">*</span> <span class="n">d_eta</span>
+    <span class="n">d_eta_eta</span> <span class="o">=</span> <span class="o">-</span><span class="n">mu</span> <span class="o">+</span> <span class="n">a</span> <span class="o">*</span> <span class="n">d_eta_eta</span>
+    <span class="k">return</span> <span class="n">mask</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span>
+        <span class="n">ll</span><span class="p">,</span> <span class="n">d_eta</span><span class="p">,</span> <span class="n">a_scale</span> <span class="o">*</span> <span class="n">d_alpha</span><span class="p">,</span> <span class="n">d_eta_eta</span><span class="p">,</span>
+        <span class="n">a_scale</span> <span class="o">*</span> <span class="n">d_eta_alpha</span><span class="p">,</span> <span class="n">a_scale</span><span class="o">**</span><span class="mi">2</span> <span class="o">*</span> <span class="n">d_alpha_alpha</span><span class="p">,</span>
+    <span class="p">])</span>
+
+
 <div class="viewcode-block" id="NegativeBinomial">
 <a class="viewcode-back" href="../../../generated/statsmodels.discrete.discrete_model.NegativeBinomial.html#statsmodels.discrete.count_model.NegativeBinomial">[docs]</a>
 <span class="k">class</span><span class="w"> </span><span class="nc">NegativeBinomial</span><span class="p">(</span><span class="n">CountModel</span><span class="p">):</span>
@@ -4849,11 +4952,21 @@
             <span class="n">gamma_ln</span> <span class="o">=</span> <span class="n">gammaln</span>
         <span class="n">endog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span>
         <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
+        <span class="n">mask</span><span class="p">,</span> <span class="n">expansion</span> <span class="o">=</span> <span class="n">_nbinom_poisson_expansion</span><span class="p">(</span><span class="n">endog</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="n">Q</span><span class="p">,</span> <span class="n">deriv</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="n">llf</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty_like</span><span class="p">(</span><span class="n">mu</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">result_type</span><span class="p">(</span><span class="n">mu</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="nb">float</span><span class="p">))</span>
+            <span class="n">llf</span><span class="p">[</span><span class="n">mask</span><span class="p">]</span> <span class="o">=</span> <span class="n">expansion</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+            <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+                <span class="k">return</span> <span class="n">llf</span>
+            <span class="n">endog</span><span class="p">,</span> <span class="n">mu</span> <span class="o">=</span> <span class="n">endog</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">],</span> <span class="n">mu</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">]</span>
         <span class="n">size</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">alpha</span> <span class="o">*</span> <span class="n">mu</span><span class="o">**</span><span class="n">Q</span>
         <span class="n">prob</span> <span class="o">=</span> <span class="n">size</span> <span class="o">/</span> <span class="p">(</span><span class="n">size</span> <span class="o">+</span> <span class="n">mu</span><span class="p">)</span>
         <span class="n">coeff</span> <span class="o">=</span> <span class="n">gamma_ln</span><span class="p">(</span><span class="n">size</span> <span class="o">+</span> <span class="n">endog</span><span class="p">)</span> <span class="o">-</span> <span class="n">gamma_ln</span><span class="p">(</span><span class="n">endog</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="n">gamma_ln</span><span class="p">(</span><span class="n">size</span><span class="p">)</span>
-        <span class="n">llf</span> <span class="o">=</span> <span class="n">coeff</span> <span class="o">+</span> <span class="n">size</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">prob</span><span class="p">)</span> <span class="o">+</span> <span class="n">endog</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">prob</span><span class="p">)</span>
-        <span class="k">return</span> <span class="n">llf</span>
+        <span class="n">value</span> <span class="o">=</span> <span class="n">coeff</span> <span class="o">+</span> <span class="n">size</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">prob</span><span class="p">)</span> <span class="o">+</span> <span class="n">endog</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">prob</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="n">llf</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">]</span> <span class="o">=</span> <span class="n">value</span>
+            <span class="k">return</span> <span class="n">llf</span>
+        <span class="k">return</span> <span class="n">value</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_ll_nb2</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span><span class="p">:</span>  <span class="c1"># got lnalpha during fit</span>
@@ -4935,8 +5048,18 @@
             <span class="n">alpha</span> <span class="o">=</span> <span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
         <span class="n">params</span> <span class="o">=</span> <span class="n">params</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
         <span class="n">exog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span>
-        <span class="n">y</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span>
-        <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">]</span>
+        <span class="n">y</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span>
+        <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
+        <span class="n">mask</span><span class="p">,</span> <span class="n">expansion</span> <span class="o">=</span> <span class="n">_nbinom_poisson_expansion</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="n">Q</span><span class="p">)</span>
+        <span class="n">near_score</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="n">near_score</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="n">exog</span><span class="p">[</span><span class="n">mask</span><span class="p">]</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">expansion</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">expansion</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()]</span>
+            <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+                <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span><span class="p">:</span>
+                    <span class="n">near_score</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">*=</span> <span class="n">alpha</span>
+                <span class="k">return</span> <span class="n">near_score</span>
+            <span class="n">exog</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">mu</span> <span class="o">=</span> <span class="n">exog</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">],</span> <span class="n">y</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">],</span> <span class="n">mu</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">]</span>
+        <span class="n">y</span><span class="p">,</span> <span class="n">mu</span> <span class="o">=</span> <span class="n">y</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">],</span> <span class="n">mu</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span>
         <span class="n">a1</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">alpha</span> <span class="o">*</span> <span class="n">mu</span><span class="o">**</span><span class="n">Q</span>
         <span class="n">prob</span> <span class="o">=</span> <span class="n">a1</span> <span class="o">/</span> <span class="p">(</span><span class="n">a1</span> <span class="o">+</span> <span class="n">mu</span><span class="p">)</span>  <span class="c1"># a1 aka "size" in _ll_nbin</span>
         <span class="k">if</span> <span class="n">Q</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>  <span class="c1"># nb1</span>
@@ -4959,11 +5082,10 @@
                 <span class="n">dgpart</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">a1</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">a1</span> <span class="o">+</span> <span class="n">mu</span><span class="p">)</span> <span class="o">-</span> <span class="p">(</span><span class="n">y</span> <span class="o">-</span> <span class="n">mu</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">a1</span> <span class="o">+</span> <span class="n">mu</span><span class="p">)</span>
             <span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">*</span> <span class="n">da1</span>
 
-        <span class="c1"># multiply above by constant outside sum to reduce rounding error</span>
+        <span class="n">score</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="n">dparams</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="n">dalpha</span><span class="p">]</span> <span class="o">+</span> <span class="n">near_score</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span><span class="p">:</span>
-            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="n">dparams</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="n">dalpha</span> <span class="o">*</span> <span class="n">alpha</span><span class="p">]</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="n">dparams</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="n">dalpha</span><span class="p">]</span>
+            <span class="n">score</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">*=</span> <span class="n">alpha</span>
+        <span class="k">return</span> <span class="n">score</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_score_nb1</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
         <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_score_nbin</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">Q</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
@@ -5000,8 +5122,21 @@
 
         <span class="n">params</span> <span class="o">=</span> <span class="n">params</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
         <span class="n">exog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span>
-        <span class="n">y</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span>
-        <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">]</span>
+        <span class="n">y</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span>
+        <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
+        <span class="n">mask</span><span class="p">,</span> <span class="n">expansion</span> <span class="o">=</span> <span class="n">_nbinom_poisson_expansion</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="n">near_hess</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="n">x_near</span> <span class="o">=</span> <span class="n">exog</span><span class="p">[</span><span class="n">mask</span><span class="p">]</span>
+            <span class="n">dim</span> <span class="o">=</span> <span class="n">exog</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+            <span class="n">near_hess</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">((</span><span class="n">dim</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">dim</span> <span class="o">+</span> <span class="mi">1</span><span class="p">))</span>
+            <span class="n">near_hess</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">x_near</span><span class="o">.</span><span class="n">T</span> <span class="o">*</span> <span class="n">expansion</span><span class="p">[</span><span class="mi">3</span><span class="p">])</span> <span class="o">@</span> <span class="n">x_near</span>
+            <span class="n">near_hess</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">near_hess</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">x_near</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">expansion</span><span class="p">[</span><span class="mi">4</span><span class="p">]</span>
+            <span class="n">near_hess</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">expansion</span><span class="p">[</span><span class="mi">5</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+                <span class="k">return</span> <span class="n">near_hess</span>
+            <span class="n">exog</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">mu</span> <span class="o">=</span> <span class="n">exog</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">],</span> <span class="n">y</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">],</span> <span class="n">mu</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">]</span>
+        <span class="n">y</span><span class="p">,</span> <span class="n">mu</span> <span class="o">=</span> <span class="n">y</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">],</span> <span class="n">mu</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span>
 
         <span class="n">a1</span> <span class="o">=</span> <span class="n">mu</span> <span class="o">/</span> <span class="n">alpha</span>
         <span class="n">dgpart</span> <span class="o">=</span> <span class="n">digamma</span><span class="p">(</span><span class="n">y</span> <span class="o">+</span> <span class="n">a1</span><span class="p">)</span> <span class="o">-</span> <span class="n">digamma</span><span class="p">(</span><span class="n">a1</span><span class="p">)</span>
@@ -5056,6 +5191,8 @@
         <span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">alpha</span><span class="o">**</span><span class="mi">4</span> <span class="o">*</span> <span class="p">(</span><span class="n">alpha2</span> <span class="o">+</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">alpha</span> <span class="o">+</span> <span class="mi">1</span><span class="p">))</span>
         <span class="n">hess_arr</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">dada</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
 
+        <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="n">hess_arr</span> <span class="o">+=</span> <span class="n">near_hess</span>
         <span class="k">return</span> <span class="n">hess_arr</span>
 
     <span class="nd">@_log_alpha_hessian</span>
@@ -5067,12 +5204,25 @@
             <span class="n">alpha</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
         <span class="k">else</span><span class="p">:</span>
             <span class="n">alpha</span> <span class="o">=</span> <span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
-        <span class="n">a1</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">alpha</span>
         <span class="n">params</span> <span class="o">=</span> <span class="n">params</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
 
         <span class="n">exog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span>
-        <span class="n">y</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span>
-        <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">]</span>
+        <span class="n">y</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span>
+        <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
+        <span class="n">mask</span><span class="p">,</span> <span class="n">expansion</span> <span class="o">=</span> <span class="n">_nbinom_poisson_expansion</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
+        <span class="n">near_hess</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="n">x_near</span> <span class="o">=</span> <span class="n">exog</span><span class="p">[</span><span class="n">mask</span><span class="p">]</span>
+            <span class="n">dim</span> <span class="o">=</span> <span class="n">exog</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+            <span class="n">near_hess</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">((</span><span class="n">dim</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">dim</span> <span class="o">+</span> <span class="mi">1</span><span class="p">))</span>
+            <span class="n">near_hess</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">x_near</span><span class="o">.</span><span class="n">T</span> <span class="o">*</span> <span class="n">expansion</span><span class="p">[</span><span class="mi">3</span><span class="p">])</span> <span class="o">@</span> <span class="n">x_near</span>
+            <span class="n">near_hess</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">near_hess</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">x_near</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">expansion</span><span class="p">[</span><span class="mi">4</span><span class="p">]</span>
+            <span class="n">near_hess</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">expansion</span><span class="p">[</span><span class="mi">5</span><span class="p">]</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+                <span class="k">return</span> <span class="n">near_hess</span>
+            <span class="n">exog</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">mu</span> <span class="o">=</span> <span class="n">exog</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">],</span> <span class="n">y</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">],</span> <span class="n">mu</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">]</span>
+        <span class="n">y</span><span class="p">,</span> <span class="n">mu</span> <span class="o">=</span> <span class="n">y</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">],</span> <span class="n">mu</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span>
+        <span class="n">a1</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">/</span> <span class="n">alpha</span>
         <span class="n">prob</span> <span class="o">=</span> <span class="n">a1</span> <span class="o">/</span> <span class="p">(</span><span class="n">a1</span> <span class="o">+</span> <span class="n">mu</span><span class="p">)</span>
         <span class="n">dgpart</span> <span class="o">=</span> <span class="n">digamma</span><span class="p">(</span><span class="n">a1</span> <span class="o">+</span> <span class="n">y</span><span class="p">)</span> <span class="o">-</span> <span class="n">digamma</span><span class="p">(</span><span class="n">a1</span><span class="p">)</span>
 
@@ -5113,6 +5263,8 @@
         <span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
         <span class="n">hess_arr</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">dada</span>
 
+        <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="n">hess_arr</span> <span class="o">+=</span> <span class="n">near_hess</span>
         <span class="k">return</span> <span class="n">hess_arr</span>
 
     <span class="c1"># TODO: replace this with analytic where is it used?</span>
@@ -5515,30 +5667,28 @@
 <span class="sd">            The log likelihood for each observation of the model evaluated</span>
 <span class="sd">            at `params`. See Notes</span>
 <span class="sd">        """</span>
-        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span><span class="p">:</span>
-            <span class="n">alpha</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="n">alpha</span> <span class="o">=</span> <span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
 
-        <span class="n">params</span> <span class="o">=</span> <span class="n">params</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
-        <span class="n">p</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">parameterization</span>
+        <span class="n">alpha</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span> <span class="k">else</span> <span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
         <span class="n">y</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span>
-
-        <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
-        <span class="n">mu_p</span> <span class="o">=</span> <span class="n">mu</span> <span class="o">**</span> <span class="p">(</span><span class="mi">2</span> <span class="o">-</span> <span class="n">p</span><span class="p">)</span>
-        <span class="n">a1</span> <span class="o">=</span> <span class="n">mu_p</span> <span class="o">/</span> <span class="n">alpha</span>
+        <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+        <span class="n">q</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">parameterization</span>
+        <span class="n">mask</span><span class="p">,</span> <span class="n">expansion</span> <span class="o">=</span> <span class="n">_nbinom_poisson_expansion</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="n">q</span><span class="p">,</span> <span class="n">deriv</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="n">llf</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty_like</span><span class="p">(</span><span class="n">mu</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">result_type</span><span class="p">(</span><span class="n">mu</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="nb">float</span><span class="p">))</span>
+            <span class="n">llf</span><span class="p">[</span><span class="n">mask</span><span class="p">]</span> <span class="o">=</span> <span class="n">expansion</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+            <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+                <span class="k">return</span> <span class="n">llf</span>
+            <span class="n">y</span><span class="p">,</span> <span class="n">mu</span> <span class="o">=</span> <span class="n">y</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">],</span> <span class="n">mu</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">]</span>
+        <span class="n">a1</span> <span class="o">=</span> <span class="n">mu</span><span class="o">**</span><span class="n">q</span> <span class="o">/</span> <span class="n">alpha</span>
         <span class="n">a2</span> <span class="o">=</span> <span class="n">mu</span> <span class="o">+</span> <span class="n">a1</span>
-
-        <span class="n">llf</span> <span class="o">=</span> <span class="p">(</span>
-            <span class="n">gammaln</span><span class="p">(</span><span class="n">y</span> <span class="o">+</span> <span class="n">a1</span><span class="p">)</span>
-            <span class="o">-</span> <span class="n">gammaln</span><span class="p">(</span><span class="n">y</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
-            <span class="o">-</span> <span class="n">gammaln</span><span class="p">(</span><span class="n">a1</span><span class="p">)</span>
-            <span class="o">+</span> <span class="n">a1</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">a1</span><span class="p">)</span>
-            <span class="o">+</span> <span class="n">y</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">mu</span><span class="p">)</span>
-            <span class="o">-</span> <span class="p">(</span><span class="n">y</span> <span class="o">+</span> <span class="n">a1</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">a2</span><span class="p">)</span>
-        <span class="p">)</span>
-
-        <span class="k">return</span> <span class="n">llf</span></div>
+        <span class="n">gamma_ln</span> <span class="o">=</span> <span class="n">loggamma</span> <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">mu</span><span class="p">)</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">alpha</span><span class="p">)</span> <span class="k">else</span> <span class="n">gammaln</span>
+        <span class="n">value</span> <span class="o">=</span> <span class="p">(</span><span class="n">gamma_ln</span><span class="p">(</span><span class="n">y</span> <span class="o">+</span> <span class="n">a1</span><span class="p">)</span> <span class="o">-</span> <span class="n">gammaln</span><span class="p">(</span><span class="n">y</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="n">gamma_ln</span><span class="p">(</span><span class="n">a1</span><span class="p">)</span>
+                 <span class="o">+</span> <span class="n">a1</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">a1</span><span class="p">)</span> <span class="o">+</span> <span class="n">y</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">mu</span><span class="p">)</span>
+                 <span class="o">-</span> <span class="p">(</span><span class="n">y</span> <span class="o">+</span> <span class="n">a1</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">a2</span><span class="p">))</span>
+        <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="n">llf</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">]</span> <span class="o">=</span> <span class="n">value</span>
+            <span class="k">return</span> <span class="n">llf</span>
+        <span class="k">return</span> <span class="n">value</span></div>
 
 
 <div class="viewcode-block" id="NegativeBinomialP.score_obs">
@@ -5558,31 +5708,12 @@
 <span class="sd">            The score vector of the model, i.e., the first derivative of the</span>
 <span class="sd">            log-likelihood function, evaluated at `params`</span>
 <span class="sd">        """</span>
+
+        <span class="n">dparams</span><span class="p">,</span> <span class="n">dalpha</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">score_factor</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span><span class="p">:</span>
-            <span class="n">alpha</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="n">alpha</span> <span class="o">=</span> <span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
-
-        <span class="n">params</span> <span class="o">=</span> <span class="n">params</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
-        <span class="n">p</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">parameterization</span>
-        <span class="n">y</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span>
-
-        <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
-        <span class="n">mu_p</span> <span class="o">=</span> <span class="n">mu</span><span class="o">**</span><span class="n">p</span>
-        <span class="n">a1</span> <span class="o">=</span> <span class="n">mu_p</span> <span class="o">/</span> <span class="n">alpha</span>
-        <span class="n">a2</span> <span class="o">=</span> <span class="n">mu</span> <span class="o">+</span> <span class="n">a1</span>
-        <span class="n">a3</span> <span class="o">=</span> <span class="n">y</span> <span class="o">+</span> <span class="n">a1</span>
-        <span class="n">a4</span> <span class="o">=</span> <span class="n">p</span> <span class="o">*</span> <span class="n">a1</span> <span class="o">/</span> <span class="n">mu</span>
-
-        <span class="n">dgpart</span> <span class="o">=</span> <span class="n">digamma</span><span class="p">(</span><span class="n">a3</span><span class="p">)</span> <span class="o">-</span> <span class="n">digamma</span><span class="p">(</span><span class="n">a1</span><span class="p">)</span>
-        <span class="n">dgterm</span> <span class="o">=</span> <span class="n">dgpart</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">a1</span> <span class="o">/</span> <span class="n">a2</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">a3</span> <span class="o">/</span> <span class="n">a2</span>
-        <span class="c1"># TODO: better name/interpretation for dgterm?</span>
-
-        <span class="n">dparams</span> <span class="o">=</span> <span class="n">a4</span> <span class="o">*</span> <span class="n">dgterm</span> <span class="o">-</span> <span class="n">a3</span> <span class="o">/</span> <span class="n">a2</span> <span class="o">+</span> <span class="n">y</span> <span class="o">/</span> <span class="n">mu</span>
-        <span class="n">dparams</span> <span class="o">=</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="o">.</span><span class="n">T</span> <span class="o">*</span> <span class="n">mu</span> <span class="o">*</span> <span class="n">dparams</span><span class="p">)</span><span class="o">.</span><span class="n">T</span>
-        <span class="n">dalpha</span> <span class="o">=</span> <span class="o">-</span><span class="n">a1</span> <span class="o">/</span> <span class="n">alpha</span> <span class="o">*</span> <span class="n">dgterm</span>
-
-        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">((</span><span class="n">dparams</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">atleast_2d</span><span class="p">(</span><span class="n">dalpha</span><span class="p">)</span><span class="o">.</span><span class="n">T</span><span class="p">),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span></div>
+            <span class="c1"># d alpha / d log(alpha), not the square of the summed score.</span>
+            <span class="n">dalpha</span> <span class="o">=</span> <span class="n">dalpha</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">column_stack</span><span class="p">((</span><span class="bp">self</span><span class="o">.</span><span class="n">exog</span> <span class="o">*</span> <span class="n">dparams</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">],</span> <span class="n">dalpha</span><span class="p">))</span></div>
 
 
 <div class="viewcode-block" id="NegativeBinomialP.score">
@@ -5602,12 +5733,8 @@
 <span class="sd">            The score vector of the model, i.e., the first derivative of the</span>
 <span class="sd">            log-likelihood function, evaluated at `params`</span>
 <span class="sd">        """</span>
-        <span class="n">score</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">score_obs</span><span class="p">(</span><span class="n">params</span><span class="p">),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
-        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span><span class="p">:</span>
-            <span class="n">score</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">score</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
-            <span class="k">return</span> <span class="n">score</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="k">return</span> <span class="n">score</span></div>
+
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">score_obs</span><span class="p">(</span><span class="n">params</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span></div>
 
 
 <div class="viewcode-block" id="NegativeBinomialP.score_factor">
@@ -5630,31 +5757,31 @@
 <span class="sd">            The score vector of the model, i.e., the first derivative of the</span>
 <span class="sd">            log-likelihood function, evaluated at `params`</span>
 <span class="sd">        """</span>
+
         <span class="n">params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
-        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span><span class="p">:</span>
-            <span class="n">alpha</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="n">alpha</span> <span class="o">=</span> <span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
-
-        <span class="n">params</span> <span class="o">=</span> <span class="n">params</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
-        <span class="n">p</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">parameterization</span>
-        <span class="n">y</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span> <span class="k">if</span> <span class="n">endog</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">endog</span>
-
-        <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
-        <span class="n">mu_p</span> <span class="o">=</span> <span class="n">mu</span><span class="o">**</span><span class="n">p</span>
-        <span class="n">a1</span> <span class="o">=</span> <span class="n">mu_p</span> <span class="o">/</span> <span class="n">alpha</span>
+        <span class="n">alpha</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span> <span class="k">else</span> <span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+        <span class="n">q</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">parameterization</span>
+        <span class="n">y</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span> <span class="k">if</span> <span class="n">endog</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">endog</span><span class="p">)</span>
+        <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+        <span class="n">y</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">broadcast_to</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">mu</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
+        <span class="n">mask</span><span class="p">,</span> <span class="n">expansion</span> <span class="o">=</span> <span class="n">_nbinom_poisson_expansion</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="n">q</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+            <span class="k">return</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">expansion</span><span class="p">[</span><span class="mi">1</span><span class="p">:</span><span class="mi">3</span><span class="p">])</span>
+        <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="n">factors</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">((</span><span class="mi">2</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">y</span><span class="p">)),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">result_type</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="nb">float</span><span class="p">))</span>
+            <span class="n">factors</span><span class="p">[:,</span> <span class="n">mask</span><span class="p">]</span> <span class="o">=</span> <span class="n">expansion</span><span class="p">[</span><span class="mi">1</span><span class="p">:</span><span class="mi">3</span><span class="p">]</span>
+            <span class="n">y</span><span class="p">,</span> <span class="n">mu</span> <span class="o">=</span> <span class="n">y</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">],</span> <span class="n">mu</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">]</span>
+        <span class="n">a1</span> <span class="o">=</span> <span class="n">mu</span><span class="o">**</span><span class="n">q</span> <span class="o">/</span> <span class="n">alpha</span>
         <span class="n">a2</span> <span class="o">=</span> <span class="n">mu</span> <span class="o">+</span> <span class="n">a1</span>
         <span class="n">a3</span> <span class="o">=</span> <span class="n">y</span> <span class="o">+</span> <span class="n">a1</span>
-        <span class="n">a4</span> <span class="o">=</span> <span class="n">p</span> <span class="o">*</span> <span class="n">a1</span> <span class="o">/</span> <span class="n">mu</span>
-
+        <span class="n">a4</span> <span class="o">=</span> <span class="n">q</span> <span class="o">*</span> <span class="n">a1</span> <span class="o">/</span> <span class="n">mu</span>
         <span class="n">dgpart</span> <span class="o">=</span> <span class="n">digamma</span><span class="p">(</span><span class="n">a3</span><span class="p">)</span> <span class="o">-</span> <span class="n">digamma</span><span class="p">(</span><span class="n">a1</span><span class="p">)</span>
-
-        <span class="n">dparams</span> <span class="o">=</span> <span class="p">(</span>
-            <span class="p">(</span><span class="n">a4</span> <span class="o">*</span> <span class="n">dgpart</span> <span class="o">-</span> <span class="n">a3</span> <span class="o">/</span> <span class="n">a2</span><span class="p">)</span> <span class="o">+</span> <span class="n">y</span> <span class="o">/</span> <span class="n">mu</span> <span class="o">+</span> <span class="n">a4</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">a3</span> <span class="o">/</span> <span class="n">a2</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">a1</span> <span class="o">/</span> <span class="n">a2</span><span class="p">))</span>
-        <span class="p">)</span>
-        <span class="n">dparams</span> <span class="o">=</span> <span class="p">(</span><span class="n">mu</span> <span class="o">*</span> <span class="n">dparams</span><span class="p">)</span><span class="o">.</span><span class="n">T</span>
-        <span class="n">dalpha</span> <span class="o">=</span> <span class="o">-</span><span class="n">a1</span> <span class="o">/</span> <span class="n">alpha</span> <span class="o">*</span> <span class="p">(</span><span class="n">dgpart</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">a1</span> <span class="o">/</span> <span class="n">a2</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">a3</span> <span class="o">/</span> <span class="n">a2</span><span class="p">)</span>
-
+        <span class="n">dgterm</span> <span class="o">=</span> <span class="n">dgpart</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">a1</span> <span class="o">/</span> <span class="n">a2</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">a3</span> <span class="o">/</span> <span class="n">a2</span>
+        <span class="n">dparams</span> <span class="o">=</span> <span class="n">mu</span> <span class="o">*</span> <span class="p">(</span><span class="n">a4</span> <span class="o">*</span> <span class="n">dgterm</span> <span class="o">-</span> <span class="n">a3</span> <span class="o">/</span> <span class="n">a2</span> <span class="o">+</span> <span class="n">y</span> <span class="o">/</span> <span class="n">mu</span><span class="p">)</span>
+        <span class="n">dalpha</span> <span class="o">=</span> <span class="o">-</span><span class="n">a1</span> <span class="o">/</span> <span class="n">alpha</span> <span class="o">*</span> <span class="n">dgterm</span>
+        <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="n">factors</span><span class="p">[:,</span> <span class="o">~</span><span class="n">mask</span><span class="p">]</span> <span class="o">=</span> <span class="n">dparams</span><span class="p">,</span> <span class="n">dalpha</span>
+            <span class="k">return</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">factors</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">dparams</span><span class="p">,</span> <span class="n">dalpha</span></div>
 
 
@@ -5684,82 +5811,15 @@
 <span class="sd">           the results that are based on it, changed for these values of</span>
 <span class="sd">           ``p``.</span>
 <span class="sd">        """</span>
-        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span><span class="p">:</span>
-            <span class="n">alpha</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="n">alpha</span> <span class="o">=</span> <span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
-        <span class="n">params</span> <span class="o">=</span> <span class="n">params</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
 
-        <span class="n">p</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">parameterization</span>
-        <span class="n">y</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span>
+        <span class="n">hfbb</span><span class="p">,</span> <span class="n">hfba</span><span class="p">,</span> <span class="n">hfaa</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">hessian_factor</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
         <span class="n">exog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span>
-        <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
-
-        <span class="n">mu_p</span> <span class="o">=</span> <span class="n">mu</span><span class="o">**</span><span class="n">p</span>
-        <span class="n">a1</span> <span class="o">=</span> <span class="n">mu_p</span> <span class="o">/</span> <span class="n">alpha</span>
-        <span class="n">a2</span> <span class="o">=</span> <span class="n">mu</span> <span class="o">+</span> <span class="n">a1</span>
-        <span class="n">a3</span> <span class="o">=</span> <span class="n">y</span> <span class="o">+</span> <span class="n">a1</span>
-        <span class="n">a4</span> <span class="o">=</span> <span class="n">p</span> <span class="o">*</span> <span class="n">a1</span> <span class="o">/</span> <span class="n">mu</span>
-
-        <span class="n">prob</span> <span class="o">=</span> <span class="n">a1</span> <span class="o">/</span> <span class="n">a2</span>
-        <span class="n">lprob</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">prob</span><span class="p">)</span>
-        <span class="n">dgpart</span> <span class="o">=</span> <span class="n">digamma</span><span class="p">(</span><span class="n">a3</span><span class="p">)</span> <span class="o">-</span> <span class="n">digamma</span><span class="p">(</span><span class="n">a1</span><span class="p">)</span>
-        <span class="n">pgpart</span> <span class="o">=</span> <span class="n">polygamma</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">a3</span><span class="p">)</span> <span class="o">-</span> <span class="n">polygamma</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">a1</span><span class="p">)</span>
-
         <span class="n">dim</span> <span class="o">=</span> <span class="n">exog</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
-        <span class="n">hess_arr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">dim</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">dim</span> <span class="o">+</span> <span class="mi">1</span><span class="p">))</span>
-
-        <span class="n">coeff</span> <span class="o">=</span> <span class="n">mu</span><span class="o">**</span><span class="mi">2</span> <span class="o">*</span> <span class="p">(</span>
-            <span class="p">(</span>
-                <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">a4</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">a3</span> <span class="o">/</span> <span class="n">a2</span><span class="o">**</span><span class="mi">2</span>
-                <span class="o">-</span> <span class="n">a3</span> <span class="o">/</span> <span class="n">a2</span> <span class="o">*</span> <span class="p">(</span><span class="n">p</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">a4</span> <span class="o">/</span> <span class="n">mu</span>
-                <span class="o">-</span> <span class="n">y</span> <span class="o">/</span> <span class="n">mu</span><span class="o">**</span><span class="mi">2</span>
-                <span class="o">-</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">a4</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">a4</span><span class="p">)</span> <span class="o">/</span> <span class="n">a2</span>
-                <span class="o">+</span> <span class="n">p</span> <span class="o">*</span> <span class="n">a4</span> <span class="o">/</span> <span class="n">mu</span> <span class="o">*</span> <span class="p">(</span><span class="n">lprob</span> <span class="o">+</span> <span class="n">dgpart</span> <span class="o">+</span> <span class="mi">2</span><span class="p">)</span>
-                <span class="o">-</span> <span class="n">a4</span> <span class="o">/</span> <span class="n">mu</span> <span class="o">*</span> <span class="p">(</span><span class="n">lprob</span> <span class="o">+</span> <span class="n">dgpart</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
-                <span class="o">+</span> <span class="n">a4</span><span class="o">**</span><span class="mi">2</span> <span class="o">*</span> <span class="n">pgpart</span>
-            <span class="p">)</span>
-            <span class="o">+</span> <span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">a4</span><span class="p">)</span> <span class="o">*</span> <span class="n">a3</span> <span class="o">/</span> <span class="n">a2</span> <span class="o">+</span> <span class="n">y</span> <span class="o">/</span> <span class="n">mu</span> <span class="o">+</span> <span class="n">a4</span> <span class="o">*</span> <span class="p">(</span><span class="n">lprob</span> <span class="o">+</span> <span class="n">dgpart</span> <span class="o">+</span> <span class="mi">1</span><span class="p">))</span> <span class="o">/</span> <span class="n">mu</span>
-        <span class="p">)</span>
-
-        <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">dim</span><span class="p">):</span>
-            <span class="n">hess_arr</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">[:,</span> <span class="p">:]</span><span class="o">.</span><span class="n">T</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">[:,</span> <span class="n">i</span><span class="p">]</span> <span class="o">*</span> <span class="n">coeff</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span>
-            <span class="p">)</span>
-
-        <span class="n">hess_arr</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">[:,</span> <span class="p">:]</span><span class="o">.</span><span class="n">T</span>
-            <span class="o">*</span> <span class="n">mu</span>
-            <span class="o">*</span> <span class="n">a1</span>
-            <span class="o">*</span> <span class="p">(</span>
-                <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">a4</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">a3</span> <span class="o">/</span> <span class="n">a2</span><span class="p">)</span> <span class="o">/</span> <span class="n">a2</span>
-                <span class="o">-</span> <span class="n">p</span> <span class="o">*</span> <span class="p">(</span><span class="n">lprob</span> <span class="o">+</span> <span class="n">dgpart</span> <span class="o">+</span> <span class="mi">2</span><span class="p">)</span> <span class="o">/</span> <span class="n">mu</span>
-                <span class="o">+</span> <span class="p">(</span><span class="n">p</span> <span class="o">*</span> <span class="n">a3</span> <span class="o">/</span> <span class="n">mu</span> <span class="o">+</span> <span class="n">a4</span><span class="p">)</span> <span class="o">/</span> <span class="n">a2</span>
-                <span class="o">-</span> <span class="n">a4</span> <span class="o">*</span> <span class="n">pgpart</span>
-            <span class="p">)</span>
-            <span class="o">/</span> <span class="n">alpha</span>
-        <span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
-
-        <span class="n">da2</span> <span class="o">=</span> <span class="p">(</span>
-            <span class="n">a1</span>
-            <span class="o">*</span> <span class="p">(</span>
-                <span class="mi">2</span> <span class="o">*</span> <span class="n">lprob</span>
-                <span class="o">+</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">dgpart</span>
-                <span class="o">+</span> <span class="mi">3</span>
-                <span class="o">-</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">a3</span> <span class="o">/</span> <span class="n">a2</span>
-                <span class="o">+</span> <span class="n">a1</span> <span class="o">*</span> <span class="n">pgpart</span>
-                <span class="o">-</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">prob</span>
-                <span class="o">+</span> <span class="n">prob</span> <span class="o">*</span> <span class="n">a3</span> <span class="o">/</span> <span class="n">a2</span>
-            <span class="p">)</span>
-            <span class="o">/</span> <span class="n">alpha</span><span class="o">**</span><span class="mi">2</span>
-        <span class="p">)</span>
-
-        <span class="n">hess_arr</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">da2</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
-
-        <span class="n">tri_idx</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">triu_indices</span><span class="p">(</span><span class="n">dim</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">k</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
-        <span class="n">hess_arr</span><span class="p">[</span><span class="n">tri_idx</span><span class="p">]</span> <span class="o">=</span> <span class="n">hess_arr</span><span class="o">.</span><span class="n">T</span><span class="p">[</span><span class="n">tri_idx</span><span class="p">]</span>
-
-        <span class="k">return</span> <span class="n">hess_arr</span></div>
+        <span class="n">hess</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">((</span><span class="n">dim</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">dim</span> <span class="o">+</span> <span class="mi">1</span><span class="p">))</span>
+        <span class="n">hess</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">exog</span><span class="o">.</span><span class="n">T</span> <span class="o">*</span> <span class="n">hfbb</span><span class="p">)</span> <span class="o">@</span> <span class="n">exog</span>
+        <span class="n">hess</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">hess</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">hfba</span> <span class="o">@</span> <span class="n">exog</span>
+        <span class="n">hess</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">hfaa</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+        <span class="k">return</span> <span class="n">hess</span></div>
 
 
 <div class="viewcode-block" id="NegativeBinomialP.hessian_factor">
@@ -5806,6 +5866,13 @@
         <span class="n">y</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span>
         <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
 
+        <span class="n">mask</span><span class="p">,</span> <span class="n">expansion</span> <span class="o">=</span> <span class="n">_nbinom_poisson_expansion</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="n">p</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+            <span class="k">return</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">expansion</span><span class="p">[</span><span class="mi">3</span><span class="p">:])</span>
+        <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="n">factors</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">((</span><span class="mi">3</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">y</span><span class="p">)),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">result_type</span><span class="p">(</span><span class="n">mu</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="nb">float</span><span class="p">))</span>
+            <span class="n">factors</span><span class="p">[:,</span> <span class="n">mask</span><span class="p">]</span> <span class="o">=</span> <span class="n">expansion</span><span class="p">[</span><span class="mi">3</span><span class="p">:]</span>
+            <span class="n">y</span><span class="p">,</span> <span class="n">mu</span> <span class="o">=</span> <span class="n">y</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">],</span> <span class="n">mu</span><span class="p">[</span><span class="o">~</span><span class="n">mask</span><span class="p">]</span>
         <span class="n">mu_p</span> <span class="o">=</span> <span class="n">mu</span><span class="o">**</span><span class="n">p</span>
         <span class="n">a1</span> <span class="o">=</span> <span class="n">mu_p</span> <span class="o">/</span> <span class="n">alpha</span>
         <span class="n">a2</span> <span class="o">=</span> <span class="n">mu</span> <span class="o">+</span> <span class="n">a1</span>
@@ -5862,6 +5929,9 @@
             <span class="o">/</span> <span class="n">alpha</span><span class="o">**</span><span class="mi">2</span>
         <span class="p">)</span>
 
+        <span class="k">if</span> <span class="n">mask</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+            <span class="n">factors</span><span class="p">[:,</span> <span class="o">~</span><span class="n">mask</span><span class="p">]</span> <span class="o">=</span> <span class="n">hfbb</span><span class="p">,</span> <span class="n">hfba</span><span class="p">,</span> <span class="n">hfaa</span>
+            <span class="k">return</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">factors</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">hfbb</span><span class="p">,</span> <span class="n">hfba</span><span class="p">,</span> <span class="n">hfaa</span></div>
 
 
@@ -5895,7 +5965,7 @@
         <span class="n">full_output</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
         <span class="n">disp</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
         <span class="n">callback</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-        <span class="n">use_transparams</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+        <span class="n">use_transparams</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
         <span class="n">cov_type</span><span class="o">=</span><span class="s2">"nonrobust"</span><span class="p">,</span>
         <span class="n">cov_kwds</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
         <span class="n">use_t</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
@@ -5908,10 +5978,14 @@
 <span class="sd">        Parameters</span>
 <span class="sd">        ----------</span>
 <span class="sd">        %(fit_params)s</span>
-<span class="sd">        use_transparams : bool</span>
-<span class="sd">            If True, use an internal transformation to impose the</span>
-<span class="sd">            no-underdispersion constraint, alpha &gt; 0. Default is False.</span>
-<span class="sd">            The transformation is ignored if ``method`` is "newton" or "ncg".</span>
+<span class="sd">        use_transparams : bool, optional</span>
+<span class="sd">            If True, optimize over log(alpha), which imposes the</span>
+<span class="sd">            no-underdispersion constraint, alpha &gt; 0. If False, optimize over</span>
+<span class="sd">            alpha. The default optimizes over log(alpha) unless ``method`` is</span>
+<span class="sd">            "newton" or "ncg", which step in alpha, as ``NegativeBinomial``</span>
+<span class="sd">            does. True is ignored, with a warning, if ``method`` is "newton"</span>
+<span class="sd">            or "ncg". The alpha of ``start_params`` must be positive when the</span>
+<span class="sd">            fit optimizes over log(alpha).</span>
 
 <span class="sd">            .. versionchanged:: 0.16.0</span>
 
@@ -5920,6 +5994,11 @@
 <span class="sd">               used the Hessian with respect to alpha, so that optimizers</span>
 <span class="sd">               that use the Hessian, such as method="minimize" with</span>
 <span class="sd">               min_method="trust-exact", could stop away from the maximum.</span>
+
+<span class="sd">               The default optimizes over log(alpha) unless ``method`` is</span>
+<span class="sd">               "newton" or "ncg". The default was False, and the fit over</span>
+<span class="sd">               alpha could step to a negative alpha, with a log-likelihood</span>
+<span class="sd">               of nan, when the data are not overdispersed.</span>
 <span class="sd">        cov_type : str, optional</span>
 <span class="sd">            Covariance estimator to use when computing parameter covariance.</span>
 <span class="sd">            "HC1", "HC2" and "HC3" are not implemented and fall back to "HC0"</span>
@@ -5932,16 +6011,17 @@
 <span class="sd">            Additional keyword arguments for the preliminary Poisson fit used</span>
 <span class="sd">            to construct starting values when ``start_params`` is None.</span>
 <span class="sd">        """</span>
-        <span class="k">if</span> <span class="n">use_transparams</span> <span class="ow">and</span> <span class="n">method</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"newton"</span><span class="p">,</span> <span class="s2">"ncg"</span><span class="p">]:</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span> <span class="o">=</span> <span class="kc">True</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="k">if</span> <span class="n">use_transparams</span><span class="p">:</span>
-                <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
-                    <span class="s1">'Parameter "use_transparams" is ignored'</span><span class="p">,</span>
-                    <span class="ne">RuntimeWarning</span><span class="p">,</span>
-                    <span class="n">stacklevel</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
-                <span class="p">)</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span> <span class="o">=</span> <span class="kc">False</span>
+        <span class="n">use_transparams</span> <span class="o">=</span> <span class="n">bool_like</span><span class="p">(</span><span class="n">use_transparams</span><span class="p">,</span> <span class="s2">"use_transparams"</span><span class="p">,</span> <span class="n">optional</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">use_transparams</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">use_transparams</span> <span class="o">=</span> <span class="n">method</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"newton"</span><span class="p">,</span> <span class="s2">"ncg"</span><span class="p">]</span>
+        <span class="k">elif</span> <span class="n">use_transparams</span> <span class="ow">and</span> <span class="n">method</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"newton"</span><span class="p">,</span> <span class="s2">"ncg"</span><span class="p">]:</span>
+            <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+                <span class="s1">'Parameter "use_transparams" is ignored'</span><span class="p">,</span>
+                <span class="ne">RuntimeWarning</span><span class="p">,</span>
+                <span class="n">stacklevel</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+            <span class="p">)</span>
+        <span class="n">use_lnalpha</span> <span class="o">=</span> <span class="n">use_transparams</span> <span class="ow">and</span> <span class="n">method</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"newton"</span><span class="p">,</span> <span class="s2">"ncg"</span><span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span> <span class="o">=</span> <span class="kc">False</span>
         <span class="k">if</span> <span class="n">start_params</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">offset</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"offset"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">+</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"exposure"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
             <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">size</span><span class="p">(</span><span class="n">offset</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="ow">and</span> <span class="n">offset</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
@@ -5964,11 +6044,10 @@
             <span class="n">start_params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">start_params</span><span class="p">,</span> <span class="nb">max</span><span class="p">(</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">a</span><span class="p">))</span>
 
         <span class="n">skip_hessian</span> <span class="o">=</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"skip_hessian"</span><span class="p">,</span> <span class="kc">False</span><span class="p">)</span>
-        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">use_lnalpha</span><span class="p">:</span>
             <span class="c1"># the optimizer works with log(alpha), the covariance is computed</span>
             <span class="c1"># with respect to alpha after the fit</span>
-            <span class="n">start_params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">start_params</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
-            <span class="n">start_params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">start_params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+            <span class="n">start_params</span> <span class="o">=</span> <span class="n">_log_alpha_start_params</span><span class="p">(</span><span class="n">start_params</span><span class="p">)</span>
             <span class="n">kwargs</span><span class="p">[</span><span class="s2">"skip_hessian"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
 
         <span class="k">if</span> <span class="n">callback</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
@@ -5976,19 +6055,23 @@
             <span class="k">def</span><span class="w"> </span><span class="nf">callback</span><span class="p">(</span><span class="o">*</span><span class="n">x</span><span class="p">):</span>
                 <span class="k">return</span> <span class="n">x</span>
 
-        <span class="n">mlefit</span> <span class="o">=</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span>
-            <span class="n">start_params</span><span class="o">=</span><span class="n">start_params</span><span class="p">,</span>
-            <span class="n">maxiter</span><span class="o">=</span><span class="n">maxiter</span><span class="p">,</span>
-            <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span>
-            <span class="n">disp</span><span class="o">=</span><span class="n">disp</span><span class="p">,</span>
-            <span class="n">full_output</span><span class="o">=</span><span class="n">full_output</span><span class="p">,</span>
-            <span class="n">callback</span><span class="o">=</span><span class="n">callback</span><span class="p">,</span>
-            <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
-        <span class="p">)</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span> <span class="o">=</span> <span class="n">use_lnalpha</span>
+            <span class="n">mlefit</span> <span class="o">=</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span>
+                <span class="n">start_params</span><span class="o">=</span><span class="n">start_params</span><span class="p">,</span>
+                <span class="n">maxiter</span><span class="o">=</span><span class="n">maxiter</span><span class="p">,</span>
+                <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span>
+                <span class="n">disp</span><span class="o">=</span><span class="n">disp</span><span class="p">,</span>
+                <span class="n">full_output</span><span class="o">=</span><span class="n">full_output</span><span class="p">,</span>
+                <span class="n">callback</span><span class="o">=</span><span class="n">callback</span><span class="p">,</span>
+                <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
+            <span class="p">)</span>
+        <span class="k">finally</span><span class="p">:</span>
+            <span class="c1"># params hold alpha outside of the optimization, also if it raised</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span> <span class="o">=</span> <span class="kc">False</span>
         <span class="k">if</span> <span class="n">optim_kwds_prelim</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">mlefit</span><span class="o">.</span><span class="n">mle_settings</span><span class="p">[</span><span class="s2">"optim_kwds_prelim"</span><span class="p">]</span> <span class="o">=</span> <span class="n">optim_kwds_prelim</span>
-        <span class="k">if</span> <span class="n">use_transparams</span> <span class="ow">and</span> <span class="n">method</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"newton"</span><span class="p">,</span> <span class="s2">"ncg"</span><span class="p">]:</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_transparams</span> <span class="o">=</span> <span class="kc">False</span>
+        <span class="k">if</span> <span class="n">use_lnalpha</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_log_alpha_to_alpha</span><span class="p">(</span><span class="n">mlefit</span><span class="p">,</span> <span class="n">skip_hessian</span><span class="p">)</span>
 
         <span class="n">nbinfit</span> <span class="o">=</span> <span class="n">NegativeBinomialPResults</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">mlefit</span><span class="o">.</span><span class="n">_results</span><span class="p">)</span>

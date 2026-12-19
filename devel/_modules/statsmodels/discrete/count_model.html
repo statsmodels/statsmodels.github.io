@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.discrete.count_model &#8212; statsmodels 0.16.0 (+6864)</title>
+    <title>statsmodels.discrete.count_model &#8212; statsmodels 0.16.0 (+6878)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+6864)" />
+  <meta name="docsearch:version" content="0.16.0 (+6878)" />
     <meta name="docbuild:last-update" content="Dec 19, 2026"/>
   
     
@@ -583,6 +583,7 @@
     <span class="n">Poisson</span><span class="p">,</span>
     <span class="n">Probit</span><span class="p">,</span>
     <span class="n">_discrete_results_docs</span><span class="p">,</span>
+    <span class="n">_log_alpha_start_params</span><span class="p">,</span>
     <span class="n">_validate_l1_method</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">zigenpoisson</span><span class="p">,</span> <span class="n">zinegbin</span><span class="p">,</span> <span class="n">zipoisson</span>
@@ -625,6 +626,9 @@
 <span class="s2">    exog_infl : ndarray</span>
 <span class="s2">        A reference to the zero-inflated exogenous design.</span>
 <span class="s2">    """</span>
+
+    <span class="c1"># fit optimizes over log(alpha), the last parameter, if True</span>
+    <span class="n">_fit_log_alpha</span> <span class="o">=</span> <span class="kc">False</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
         <span class="bp">self</span><span class="p">,</span>
@@ -778,15 +782,32 @@
             <span class="k">def</span><span class="w"> </span><span class="nf">callback</span><span class="p">(</span><span class="o">*</span><span class="n">x</span><span class="p">):</span>
                 <span class="k">return</span> <span class="n">x</span>
 
-        <span class="n">mlefit</span> <span class="o">=</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span>
-            <span class="n">start_params</span><span class="o">=</span><span class="n">start_params</span><span class="p">,</span>
-            <span class="n">maxiter</span><span class="o">=</span><span class="n">maxiter</span><span class="p">,</span>
-            <span class="n">disp</span><span class="o">=</span><span class="n">disp</span><span class="p">,</span>
-            <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span>
-            <span class="n">full_output</span><span class="o">=</span><span class="n">full_output</span><span class="p">,</span>
-            <span class="n">callback</span><span class="o">=</span><span class="n">callback</span><span class="p">,</span>
-            <span class="o">**</span><span class="n">kwargs</span>
-        <span class="p">)</span>
+        <span class="c1"># newton and ncg step in alpha, the other methods in log(alpha)</span>
+        <span class="n">use_lnalpha</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_fit_log_alpha</span> <span class="ow">and</span> <span class="n">method</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"newton"</span><span class="p">,</span> <span class="s2">"ncg"</span><span class="p">]</span>
+        <span class="n">skip_hessian</span> <span class="o">=</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"skip_hessian"</span><span class="p">,</span> <span class="kc">False</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">use_lnalpha</span><span class="p">:</span>
+            <span class="c1"># the covariance is computed with respect to alpha after the fit</span>
+            <span class="n">start_params</span> <span class="o">=</span> <span class="n">_log_alpha_start_params</span><span class="p">(</span><span class="n">start_params</span><span class="p">)</span>
+            <span class="n">kwargs</span><span class="p">[</span><span class="s2">"skip_hessian"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">_transparams</span> <span class="o">=</span> <span class="kc">True</span>
+
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">mlefit</span> <span class="o">=</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span>
+                <span class="n">start_params</span><span class="o">=</span><span class="n">start_params</span><span class="p">,</span>
+                <span class="n">maxiter</span><span class="o">=</span><span class="n">maxiter</span><span class="p">,</span>
+                <span class="n">disp</span><span class="o">=</span><span class="n">disp</span><span class="p">,</span>
+                <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span>
+                <span class="n">full_output</span><span class="o">=</span><span class="n">full_output</span><span class="p">,</span>
+                <span class="n">callback</span><span class="o">=</span><span class="n">callback</span><span class="p">,</span>
+                <span class="o">**</span><span class="n">kwargs</span>
+            <span class="p">)</span>
+        <span class="k">finally</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">use_lnalpha</span><span class="p">:</span>
+                <span class="c1"># params hold alpha outside of the optimization, also if it</span>
+                <span class="c1"># raised</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">_transparams</span> <span class="o">=</span> <span class="kc">False</span>
+        <span class="k">if</span> <span class="n">use_lnalpha</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_log_alpha_to_alpha</span><span class="p">(</span><span class="n">mlefit</span><span class="p">,</span> <span class="n">skip_hessian</span><span class="p">)</span>
 
         <span class="n">zipfit</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">result_class</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">mlefit</span><span class="o">.</span><span class="n">_results</span><span class="p">)</span>
         <span class="n">result</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">result_class_wrapper</span><span class="p">(</span><span class="n">zipfit</span><span class="p">)</span>
@@ -1642,6 +1663,18 @@
 <span class="s2">        A reference to the exogenous design.</span>
 <span class="s2">    exog_infl : ndarray</span>
 <span class="s2">        A reference to the zero-inflated exogenous design.</span>
+
+<span class="s2">    Notes</span>
+<span class="s2">    -----</span>
+<span class="s2">    ``fit`` optimizes over log(alpha), unless ``method`` is "newton" or</span>
+<span class="s2">    "ncg", which step in alpha. The alpha of ``start_params`` must then be</span>
+<span class="s2">    positive.</span>
+
+<span class="s2">    .. versionchanged:: 0.16.0</span>
+
+<span class="s2">       ``fit`` optimized over alpha with every method, and could step to a</span>
+<span class="s2">       negative alpha, with a log-likelihood of nan, when the counts of the</span>
+<span class="s2">       main model are not overdispersed.</span>
 <span class="s2">    """</span><span class="o">.</span><span class="n">format</span><span class="p">(</span>
         <span class="n">params</span><span class="o">=</span><span class="n">base</span><span class="o">.</span><span class="n">_model_params_doc</span><span class="p">,</span>
         <span class="n">extra_params</span><span class="o">=</span><span class="n">_doc_zi_params</span>
@@ -1651,6 +1684,8 @@
 <span class="s2">    """</span>
         <span class="o">+</span> <span class="n">base</span><span class="o">.</span><span class="n">_missing_param_doc</span><span class="p">,</span>
     <span class="p">)</span>
+
+    <span class="n">_fit_log_alpha</span> <span class="o">=</span> <span class="kc">True</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
         <span class="bp">self</span><span class="p">,</span>
@@ -1685,6 +1720,39 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">result_class_wrapper</span> <span class="o">=</span> <span class="n">ZeroInflatedNegativeBinomialResultsWrapper</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">result_class_reg</span> <span class="o">=</span> <span class="n">L1ZeroInflatedNegativeBinomialResults</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">result_class_reg_wrapper</span> <span class="o">=</span> <span class="n">L1ZeroInflatedNegativeBinomialResultsWrapper</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_hessian_main</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Observed main-parameter curvature of the NB-P mixture.</span>
+
+<span class="sd">        A zero observation has posterior count-component probability tau.</span>
+<span class="sd">        Its curvature is tau*H + tau*(1-tau)*s*s.T. Nonzero observations</span>
+<span class="sd">        belong to the count component with probability one.</span>
+<span class="sd">        """</span>
+        <span class="n">params_main</span> <span class="o">=</span> <span class="n">params</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">k_inflate</span><span class="p">:]</span>
+        <span class="n">score</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">score_obs</span><span class="p">(</span><span class="n">params_main</span><span class="p">)</span>
+        <span class="n">hfbb</span><span class="p">,</span> <span class="n">hfba</span><span class="p">,</span> <span class="n">hfaa</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">hessian_factor</span><span class="p">(</span><span class="n">params_main</span><span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">_transparams</span><span class="p">:</span>
+            <span class="c1"># during the fit over log(alpha), score is with respect to</span>
+            <span class="c1"># log(alpha) and the factors with respect to alpha</span>
+            <span class="n">alpha</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+            <span class="n">hfba</span> <span class="o">=</span> <span class="n">alpha</span> <span class="o">*</span> <span class="n">hfba</span>
+            <span class="n">hfaa</span> <span class="o">=</span> <span class="n">alpha</span><span class="o">**</span><span class="mi">2</span> <span class="o">*</span> <span class="n">hfaa</span> <span class="o">+</span> <span class="n">score</span><span class="p">[:,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+        <span class="n">w</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_infl</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">[:</span><span class="bp">self</span><span class="o">.</span><span class="n">k_inflate</span><span class="p">])</span>
+        <span class="n">w</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span><span class="p">,</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span><span class="p">)</span>
+        <span class="n">tau</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones_like</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+        <span class="n">zero</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span> <span class="o">==</span> <span class="mi">0</span>
+        <span class="n">pmf_main</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">loglikeobs</span><span class="p">(</span><span class="n">params_main</span><span class="p">)[</span><span class="n">zero</span><span class="p">])</span>
+        <span class="n">numerator</span> <span class="o">=</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">w</span><span class="p">[</span><span class="n">zero</span><span class="p">])</span> <span class="o">*</span> <span class="n">pmf_main</span>
+        <span class="n">tau</span><span class="p">[</span><span class="n">zero</span><span class="p">]</span> <span class="o">=</span> <span class="n">numerator</span> <span class="o">/</span> <span class="p">(</span><span class="n">w</span><span class="p">[</span><span class="n">zero</span><span class="p">]</span> <span class="o">+</span> <span class="n">numerator</span><span class="p">)</span>
+
+        <span class="n">exog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span>
+        <span class="n">dim</span> <span class="o">=</span> <span class="n">exog</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+        <span class="n">hess</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">((</span><span class="n">dim</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">dim</span> <span class="o">+</span> <span class="mi">1</span><span class="p">))</span>
+        <span class="n">hess</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">exog</span><span class="o">.</span><span class="n">T</span> <span class="o">*</span> <span class="p">(</span><span class="n">tau</span> <span class="o">*</span> <span class="n">hfbb</span><span class="p">))</span> <span class="o">@</span> <span class="n">exog</span>
+        <span class="n">hess</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="n">hess</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">tau</span> <span class="o">*</span> <span class="n">hfba</span><span class="p">)</span> <span class="o">@</span> <span class="n">exog</span>
+        <span class="n">hess</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">tau</span> <span class="o">*</span> <span class="n">hfaa</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+        <span class="n">hess</span> <span class="o">+=</span> <span class="p">(</span><span class="n">score</span><span class="o">.</span><span class="n">T</span> <span class="o">*</span> <span class="p">(</span><span class="n">tau</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">tau</span><span class="p">)))</span> <span class="o">@</span> <span class="n">score</span>
+        <span class="k">return</span> <span class="n">hess</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_get_init_kwds</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
         <span class="n">kwds</span> <span class="o">=</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">_get_init_kwds</span><span class="p">()</span>
