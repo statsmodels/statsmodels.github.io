@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.discrete.count_model &#8212; statsmodels 0.16.0 (+6945)</title>
+    <title>statsmodels.discrete.count_model &#8212; statsmodels 0.16.0 (+6984)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+6945)" />
+  <meta name="docsearch:version" content="0.16.0 (+6984)" />
     <meta name="docbuild:last-update" content="Dec 20, 2026"/>
   
     
@@ -584,6 +584,7 @@
     <span class="n">Probit</span><span class="p">,</span>
     <span class="n">_discrete_results_docs</span><span class="p">,</span>
     <span class="n">_log_alpha_start_params</span><span class="p">,</span>
+    <span class="n">_start_at_poisson_limit</span><span class="p">,</span>
     <span class="n">_validate_l1_method</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">zigenpoisson</span><span class="p">,</span> <span class="n">zinegbin</span><span class="p">,</span> <span class="n">zipoisson</span>
@@ -627,7 +628,8 @@
 <span class="s2">        A reference to the zero-inflated exogenous design.</span>
 <span class="s2">    """</span>
 
-    <span class="c1"># fit optimizes over log(alpha), the last parameter, if True</span>
+    <span class="c1"># fit optimizes over log(alpha), the last parameter, if True, and returns</span>
+    <span class="c1"># the zero-inflated Poisson estimate with alpha = 0 if that is better</span>
     <span class="n">_fit_log_alpha</span> <span class="o">=</span> <span class="kc">False</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
@@ -771,11 +773,12 @@
         <span class="n">use_t</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
         <span class="o">**</span><span class="n">kwargs</span>
     <span class="p">):</span>
+        <span class="n">default_start</span> <span class="o">=</span> <span class="kc">None</span>
         <span class="k">if</span> <span class="n">start_params</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">offset</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"offset"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">+</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"exposure"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
             <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">size</span><span class="p">(</span><span class="n">offset</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="ow">and</span> <span class="n">offset</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
                 <span class="n">offset</span> <span class="o">=</span> <span class="kc">None</span>
-            <span class="n">start_params</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_start_params</span><span class="p">()</span>
+            <span class="n">start_params</span> <span class="o">=</span> <span class="n">default_start</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_start_params</span><span class="p">()</span>
         <span class="k">if</span> <span class="n">callback</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="c1"># work around perfect separation callback #3895</span>
 
@@ -785,29 +788,47 @@
         <span class="c1"># newton and ncg step in alpha, the other methods in log(alpha)</span>
         <span class="n">use_lnalpha</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_fit_log_alpha</span> <span class="ow">and</span> <span class="n">method</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"newton"</span><span class="p">,</span> <span class="s2">"ncg"</span><span class="p">]</span>
         <span class="n">skip_hessian</span> <span class="o">=</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"skip_hessian"</span><span class="p">,</span> <span class="kc">False</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">use_lnalpha</span> <span class="ow">and</span> <span class="n">_start_at_poisson_limit</span><span class="p">(</span><span class="n">start_params</span><span class="p">,</span> <span class="n">maxiter</span><span class="p">):</span>
+            <span class="n">use_lnalpha</span> <span class="o">=</span> <span class="kc">False</span>
         <span class="k">if</span> <span class="n">use_lnalpha</span><span class="p">:</span>
             <span class="c1"># the covariance is computed with respect to alpha after the fit</span>
             <span class="n">start_params</span> <span class="o">=</span> <span class="n">_log_alpha_start_params</span><span class="p">(</span><span class="n">start_params</span><span class="p">)</span>
             <span class="n">kwargs</span><span class="p">[</span><span class="s2">"skip_hessian"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">_transparams</span> <span class="o">=</span> <span class="kc">True</span>
 
-        <span class="k">try</span><span class="p">:</span>
-            <span class="n">mlefit</span> <span class="o">=</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span>
-                <span class="n">start_params</span><span class="o">=</span><span class="n">start_params</span><span class="p">,</span>
-                <span class="n">maxiter</span><span class="o">=</span><span class="n">maxiter</span><span class="p">,</span>
-                <span class="n">disp</span><span class="o">=</span><span class="n">disp</span><span class="p">,</span>
-                <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span>
-                <span class="n">full_output</span><span class="o">=</span><span class="n">full_output</span><span class="p">,</span>
-                <span class="n">callback</span><span class="o">=</span><span class="n">callback</span><span class="p">,</span>
-                <span class="o">**</span><span class="n">kwargs</span>
-            <span class="p">)</span>
-        <span class="k">finally</span><span class="p">:</span>
+        <span class="n">limit</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_fit_log_alpha</span> <span class="ow">and</span> <span class="n">maxiter</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="c1"># the zero-inflated Poisson model is the limit at alpha = 0, the</span>
+            <span class="c1"># default start values are its estimate and alpha, maxiter=0</span>
+            <span class="c1"># gives the results at start_params</span>
+            <span class="n">start_limit</span> <span class="o">=</span> <span class="kc">None</span> <span class="k">if</span> <span class="n">default_start</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">default_start</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+            <span class="n">limit</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_poisson_limit</span><span class="p">(</span><span class="n">start_limit</span><span class="p">)</span>
+
+        <span class="c1"># if the limit can be the maximum, the warnings of the optimizer are</span>
+        <span class="c1"># issued only if its estimate is kept</span>
+        <span class="k">with</span> <span class="n">warnings</span><span class="o">.</span><span class="n">catch_warnings</span><span class="p">(</span><span class="n">record</span><span class="o">=</span><span class="n">limit</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">)</span> <span class="k">as</span> <span class="n">caught</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">limit</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">warnings</span><span class="o">.</span><span class="n">simplefilter</span><span class="p">(</span><span class="s2">"always"</span><span class="p">)</span>
             <span class="k">if</span> <span class="n">use_lnalpha</span><span class="p">:</span>
-                <span class="c1"># params hold alpha outside of the optimization, also if it</span>
-                <span class="c1"># raised</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">_transparams</span> <span class="o">=</span> <span class="kc">False</span>
-        <span class="k">if</span> <span class="n">use_lnalpha</span><span class="p">:</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_log_alpha_to_alpha</span><span class="p">(</span><span class="n">mlefit</span><span class="p">,</span> <span class="n">skip_hessian</span><span class="p">)</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">_transparams</span> <span class="o">=</span> <span class="kc">True</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">mlefit</span> <span class="o">=</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span>
+                    <span class="n">start_params</span><span class="o">=</span><span class="n">start_params</span><span class="p">,</span>
+                    <span class="n">maxiter</span><span class="o">=</span><span class="n">maxiter</span><span class="p">,</span>
+                    <span class="n">disp</span><span class="o">=</span><span class="n">disp</span><span class="p">,</span>
+                    <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span>
+                    <span class="n">full_output</span><span class="o">=</span><span class="n">full_output</span><span class="p">,</span>
+                    <span class="n">callback</span><span class="o">=</span><span class="n">callback</span><span class="p">,</span>
+                    <span class="o">**</span><span class="n">kwargs</span>
+                <span class="p">)</span>
+            <span class="k">finally</span><span class="p">:</span>
+                <span class="k">if</span> <span class="n">use_lnalpha</span><span class="p">:</span>
+                    <span class="c1"># params hold alpha outside of the optimization, also if</span>
+                    <span class="c1"># it raised</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">_transparams</span> <span class="o">=</span> <span class="kc">False</span>
+            <span class="k">if</span> <span class="n">use_lnalpha</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_log_alpha_to_alpha</span><span class="p">(</span><span class="n">mlefit</span><span class="p">,</span> <span class="n">skip_hessian</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">limit</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_select_poisson_limit</span><span class="p">(</span><span class="n">mlefit</span><span class="p">,</span> <span class="n">limit</span><span class="p">,</span> <span class="n">skip_hessian</span><span class="p">,</span> <span class="n">caught</span><span class="p">)</span>
 
         <span class="n">zipfit</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">result_class</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">mlefit</span><span class="o">.</span><span class="n">_results</span><span class="p">)</span>
         <span class="n">result</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">result_class_wrapper</span><span class="p">(</span><span class="n">zipfit</span><span class="p">)</span>
@@ -1128,6 +1149,7 @@
         <span class="k">if</span> <span class="n">exog</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">no_exog</span> <span class="o">=</span> <span class="kc">True</span>
             <span class="n">exog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span>
+        <span class="n">exog</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="n">exog</span><span class="p">,</span> <span class="s2">"exog"</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">floating</span><span class="p">)</span>
 
         <span class="k">if</span> <span class="n">exog_infl</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="k">if</span> <span class="n">no_exog</span><span class="p">:</span>
@@ -1135,7 +1157,7 @@
             <span class="k">elif</span> <span class="bp">self</span><span class="o">.</span><span class="n">_no_exog_infl</span><span class="p">:</span>
                 <span class="n">exog_infl</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">((</span><span class="nb">len</span><span class="p">(</span><span class="n">exog</span><span class="p">),</span> <span class="mi">1</span><span class="p">))</span>
         <span class="k">else</span><span class="p">:</span>
-            <span class="n">exog_infl</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">exog_infl</span><span class="p">)</span>
+            <span class="n">exog_infl</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="n">exog_infl</span><span class="p">,</span> <span class="s2">"exog_infl"</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">floating</span><span class="p">)</span>
             <span class="k">if</span> <span class="n">exog_infl</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">1</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_inflate</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
                 <span class="n">exog_infl</span> <span class="o">=</span> <span class="n">exog_infl</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span>
 
@@ -1160,6 +1182,10 @@
                 <span class="n">offset</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"offset"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
             <span class="k">else</span><span class="p">:</span>
                 <span class="n">offset</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">offset</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span>
+                <span class="n">offset</span><span class="p">,</span> <span class="s2">"offset"</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">floating</span><span class="p">,</span> <span class="n">mindim</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">allow_complex</span><span class="o">=</span><span class="kc">False</span>
+            <span class="p">)</span>
 
         <span class="n">params_infl</span> <span class="o">=</span> <span class="n">params</span><span class="p">[:</span><span class="bp">self</span><span class="o">.</span><span class="n">k_inflate</span><span class="p">]</span>
         <span class="n">params_main</span> <span class="o">=</span> <span class="n">params</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">k_inflate</span><span class="p">:]</span>
@@ -1667,14 +1693,35 @@
 <span class="s2">    Notes</span>
 <span class="s2">    -----</span>
 <span class="s2">    ``fit`` optimizes over log(alpha), unless ``method`` is "newton" or</span>
-<span class="s2">    "ncg", which step in alpha. The alpha of ``start_params`` must then be</span>
-<span class="s2">    positive.</span>
+<span class="s2">    "ncg", which step in alpha. The alpha of ``start_params`` must then not</span>
+<span class="s2">    be negative, and the optimizer starts at alpha = 0.05 if it is 0.</span>
+
+<span class="s2">    With counts of the main model that are not overdispersed, the maximum of</span>
+<span class="s2">    the log-likelihood over alpha &gt;= 0 is at alpha = 0, the zero-inflated</span>
+<span class="s2">    Poisson model. ``fit`` also fits the zero-inflated Poisson model with</span>
+<span class="s2">    Newton's method. If that fit converges and the score with respect to</span>
+<span class="s2">    alpha is not positive at its estimate with alpha = 0, ``fit`` returns</span>
+<span class="s2">    that estimate, with every ``method``, whenever the log-likelihood at the</span>
+<span class="s2">    estimate of the optimizer is nan or not higher. The covariance of the</span>
+<span class="s2">    parameters is then computed from the Hessian at alpha = 0, and</span>
+<span class="s2">    ``mle_retvals`` holds only ``converged``, True, and ``warnflag``, 0.</span>
+<span class="s2">    With ``maxiter=0`` no optimization runs, and ``fit`` returns the results</span>
+<span class="s2">    at ``start_params``. At alpha = 0, ``get_distribution`` and</span>
+<span class="s2">    ``predict(which="prob")`` give the zero-inflated Poisson distribution.</span>
 
 <span class="s2">    .. versionchanged:: 0.16.0</span>
 
 <span class="s2">       ``fit`` optimized over alpha with every method, and could step to a</span>
 <span class="s2">       negative alpha, with a log-likelihood of nan, when the counts of the</span>
 <span class="s2">       main model are not overdispersed.</span>
+
+<span class="s2">    .. versionchanged:: 0.16.0</span>
+
+<span class="s2">       ``fit`` returns the zero-inflated Poisson estimate with alpha = 0</span>
+<span class="s2">       when it is the maximum. The fit stopped at a small alpha, below the</span>
+<span class="s2">       maximum of the log-likelihood, or at a negative alpha with a</span>
+<span class="s2">       log-likelihood of nan. At alpha = 0, ``get_distribution`` and</span>
+<span class="s2">       ``predict(which="prob")`` returned nan.</span>
 <span class="s2">    """</span><span class="o">.</span><span class="n">format</span><span class="p">(</span>
         <span class="n">params</span><span class="o">=</span><span class="n">base</span><span class="o">.</span><span class="n">_model_params_doc</span><span class="p">,</span>
         <span class="n">extra_params</span><span class="o">=</span><span class="n">_doc_zi_params</span>
@@ -1779,7 +1826,11 @@
         <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span>
             <span class="n">params_main</span><span class="p">,</span> <span class="n">exog</span><span class="p">,</span> <span class="n">exposure</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">exposure</span><span class="p">),</span> <span class="n">offset</span><span class="o">=</span><span class="n">offset</span>
         <span class="p">)[:,</span> <span class="kc">None</span><span class="p">]</span>
-        <span class="n">result</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">distribution</span><span class="o">.</span><span class="n">pmf</span><span class="p">(</span><span class="n">y_values</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">params_main</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">p</span><span class="p">,</span> <span class="n">w</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="c1"># the zero-inflated Poisson limit</span>
+            <span class="n">result</span> <span class="o">=</span> <span class="n">zipoisson</span><span class="o">.</span><span class="n">pmf</span><span class="p">(</span><span class="n">y_values</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">w</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">result</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">distribution</span><span class="o">.</span><span class="n">pmf</span><span class="p">(</span><span class="n">y_values</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">params_main</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">p</span><span class="p">,</span> <span class="n">w</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">result</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="k">if</span> <span class="n">transform</span> <span class="k">else</span> <span class="n">result</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_predict_var</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">prob_infl</span><span class="p">):</span>
@@ -1814,16 +1865,22 @@
         <span class="c1"># alpha * mu**p), with w the probability of the main model. A fit of</span>
         <span class="c1"># the NB model to all of the data takes the excess zeros as</span>
         <span class="c1"># overdispersion and starts alpha far too large.</span>
-        <span class="n">kwds</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_init_kwds</span><span class="p">()</span>
-        <span class="k">del</span> <span class="n">kwds</span><span class="p">[</span><span class="s2">"p"</span><span class="p">]</span>
         <span class="k">with</span> <span class="n">warnings</span><span class="o">.</span><span class="n">catch_warnings</span><span class="p">():</span>
             <span class="n">warnings</span><span class="o">.</span><span class="n">simplefilter</span><span class="p">(</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">category</span><span class="o">=</span><span class="n">ConvergenceWarning</span><span class="p">)</span>
-            <span class="n">res</span> <span class="o">=</span> <span class="n">ZeroInflatedPoisson</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span> <span class="o">**</span><span class="n">kwds</span><span class="p">)</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">disp</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+            <span class="n">res</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_poisson_model</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">disp</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
         <span class="n">mu</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">which</span><span class="o">=</span><span class="s2">"mean-main"</span><span class="p">)</span>
         <span class="n">w</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">which</span><span class="o">=</span><span class="s2">"prob-main"</span><span class="p">)</span>
         <span class="n">p</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">parameterization</span>
         <span class="n">alpha</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="o">**</span><span class="mi">2</span> <span class="o">-</span> <span class="n">w</span> <span class="o">*</span> <span class="p">(</span><span class="n">mu</span> <span class="o">+</span> <span class="n">mu</span><span class="o">**</span><span class="mi">2</span><span class="p">))</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">w</span> <span class="o">*</span> <span class="n">mu</span><span class="o">**</span><span class="n">p</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">params</span><span class="p">,</span> <span class="nb">max</span><span class="p">(</span><span class="n">alpha</span><span class="p">,</span> <span class="mf">0.001</span><span class="p">))</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_poisson_model</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        The model at alpha = 0, the zero-inflated Poisson model</span>
+<span class="sd">        """</span>
+        <span class="n">kwds</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_init_kwds</span><span class="p">()</span>
+        <span class="k">del</span> <span class="n">kwds</span><span class="p">[</span><span class="s2">"p"</span><span class="p">]</span>
+        <span class="k">return</span> <span class="n">ZeroInflatedPoisson</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span> <span class="o">**</span><span class="n">kwds</span><span class="p">)</span>
 
 <div class="viewcode-block" id="ZeroInflatedNegativeBinomialP.get_distribution">
 <a class="viewcode-back" href="../../../generated/statsmodels.discrete.count_model.ZeroInflatedNegativeBinomialP.get_distribution.html#statsmodels.discrete.count_model.ZeroInflatedNegativeBinomialP.get_distribution">[docs]</a>
@@ -1837,6 +1894,9 @@
         <span class="n">w</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">exog</span><span class="o">=</span><span class="n">exog</span><span class="p">,</span> <span class="n">exog_infl</span><span class="o">=</span><span class="n">exog_infl</span><span class="p">,</span>
                          <span class="n">exposure</span><span class="o">=</span><span class="n">exposure</span><span class="p">,</span> <span class="n">offset</span><span class="o">=</span><span class="n">offset</span><span class="p">,</span> <span class="n">which</span><span class="o">=</span><span class="s2">"prob-main"</span><span class="p">)</span>
 
+        <span class="k">if</span> <span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="c1"># the zero-inflated Poisson limit</span>
+            <span class="k">return</span> <span class="n">zipoisson</span><span class="p">(</span><span class="n">mu</span><span class="p">,</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">w</span><span class="p">)</span>
         <span class="c1"># distr = self.distribution(mu[:, None], params[-1], p, 1 - w[:, None])</span>
         <span class="n">distr</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">distribution</span><span class="p">(</span><span class="n">mu</span><span class="p">,</span> <span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">p</span><span class="p">,</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">w</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">distr</span></div>
