@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.miscmodels.ordinal_model &#8212; statsmodels 0.16.0 (+6923)</title>
+    <title>statsmodels.miscmodels.ordinal_model &#8212; statsmodels 0.16.0 (+6928)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+6923)" />
+  <meta name="docsearch:version" content="0.16.0 (+6928)" />
     <meta name="docbuild:last-update" content="Dec 20, 2026"/>
   
     
@@ -581,6 +581,11 @@
     <span class="n">Model</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">statsmodels.base.wrapper</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">wrap</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.discrete.discrete_margins</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">DiscreteMargins</span><span class="p">,</span>
+    <span class="n">_get_count_effects</span><span class="p">,</span>
+    <span class="n">_get_dummy_effects</span><span class="p">,</span>
+<span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.formula.formulatools</span><span class="w"> </span><span class="kn">import</span> <span class="n">advance_eval_env</span>
 
 <span class="c1"># for results wrapper:</span>
@@ -1137,6 +1142,133 @@
             <span class="n">linpred</span> <span class="o">+=</span> <span class="n">offset</span>
         <span class="k">return</span> <span class="n">linpred</span>
 
+    <span class="k">def</span><span class="w"> </span><span class="nf">_pdf_thresholds</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">exog</span><span class="p">):</span>
+        <span class="c1"># The density at the thresholds minus the linear prediction, with</span>
+        <span class="c1"># shape (nobs, k_levels + 1). It is zero at the infinite bounds of</span>
+        <span class="c1"># the lowest and the largest level. The marginal effects are not</span>
+        <span class="c1"># available with an offset, so that there is none.</span>
+        <span class="n">params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">iscomplexobj</span><span class="p">(</span><span class="n">params</span><span class="p">):</span>
+            <span class="c1"># scipy.stats distributions such as logistic drop the imaginary</span>
+            <span class="c1"># part of the density, which would give a wrong complex step</span>
+            <span class="c1"># derivative. margeff_cov_params uses finite differences instead.</span>
+            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"complex params are not supported"</span><span class="p">)</span>
+        <span class="n">thresh</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">transform_threshold_params</span><span class="p">(</span><span class="n">params</span><span class="p">)[</span><span class="mi">1</span><span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+        <span class="n">linpred</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">exog</span><span class="p">,</span> <span class="n">params</span><span class="p">[:</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_vars</span><span class="p">])</span>
+        <span class="n">dens</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">pdf</span><span class="p">(</span><span class="n">thresh</span> <span class="o">-</span> <span class="n">linpred</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">])</span>
+        <span class="n">zeros</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">dens</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="mi">1</span><span class="p">))</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">column_stack</span><span class="p">((</span><span class="n">zeros</span><span class="p">,</span> <span class="n">dens</span><span class="p">,</span> <span class="n">zeros</span><span class="p">))</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_derivative_exog</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">exog</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">transform</span><span class="o">=</span><span class="s2">"dydx"</span><span class="p">,</span> <span class="n">dummy_idx</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">count_idx</span><span class="o">=</span><span class="kc">None</span>
+    <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Derivative of the probabilities of the levels with respect to exog.</span>
+
+<span class="sd">        Used by `get_margeff` of the results for the marginal effects.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        params : ndarray</span>
+<span class="sd">            Parameters for the model, (exog_coef, transformed_thresholds).</span>
+<span class="sd">        exog : ndarray, optional</span>
+<span class="sd">            The explanatory variables. If None, the exog of the model.</span>
+<span class="sd">        transform : {"dydx", "eyex", "dyex", "eydx"}, optional</span>
+<span class="sd">            The transformation of the marginal effects, see `get_margeff`.</span>
+<span class="sd">        dummy_idx : ndarray, optional</span>
+<span class="sd">            The columns of exog whose effects are the changes of the</span>
+<span class="sd">            probabilities when the variable changes from 0 to 1.</span>
+<span class="sd">        count_idx : ndarray, optional</span>
+<span class="sd">            The columns of exog whose effects are half the changes of the</span>
+<span class="sd">            probabilities when the variable changes from its value minus</span>
+<span class="sd">            one to its value plus one.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        ndarray</span>
+<span class="sd">            The marginal effects with shape (nobs, k_vars * k_levels), the</span>
+<span class="sd">            effects of the explanatory variables on each level in turn, as</span>
+<span class="sd">            for MNLogit.</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        The probability of level j is ``F(t_j - x b) - F(t_{j-1} - x b)``,</span>
+<span class="sd">        so that its derivative with respect to x is</span>
+<span class="sd">        ``(f(t_{j-1} - x b) - f(t_j - x b)) b``, where f is the density of</span>
+<span class="sd">        the distribution.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="n">exog</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">exog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span>
+        <span class="n">exog</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">exog</span><span class="p">)</span>
+        <span class="n">dens</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_pdf_thresholds</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">exog</span><span class="p">)</span>
+        <span class="c1"># (nobs, k_levels), the derivative with respect to x b</span>
+        <span class="n">dprob</span> <span class="o">=</span> <span class="n">dens</span><span class="p">[:,</span> <span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">dens</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">:]</span>
+        <span class="n">coef</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">params</span><span class="p">)[:</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_vars</span><span class="p">]</span>
+        <span class="n">margeff</span> <span class="o">=</span> <span class="n">dprob</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">,</span> <span class="p">:]</span> <span class="o">*</span> <span class="n">coef</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:,</span> <span class="kc">None</span><span class="p">]</span>
+        <span class="k">if</span> <span class="s2">"ex"</span> <span class="ow">in</span> <span class="n">transform</span><span class="p">:</span>
+            <span class="n">margeff</span> <span class="o">*=</span> <span class="n">exog</span><span class="p">[:,</span> <span class="p">:,</span> <span class="kc">None</span><span class="p">]</span>
+        <span class="k">if</span> <span class="s2">"ey"</span> <span class="ow">in</span> <span class="n">transform</span><span class="p">:</span>
+            <span class="n">margeff</span> <span class="o">/=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">exog</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">,</span> <span class="p">:]</span>
+
+        <span class="k">if</span> <span class="n">count_idx</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">margeff</span> <span class="o">=</span> <span class="n">_get_count_effects</span><span class="p">(</span>
+                <span class="n">margeff</span><span class="p">,</span> <span class="n">exog</span><span class="p">,</span> <span class="n">count_idx</span><span class="p">,</span> <span class="n">transform</span><span class="p">,</span> <span class="bp">self</span><span class="p">,</span> <span class="n">params</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="n">dummy_idx</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">margeff</span> <span class="o">=</span> <span class="n">_get_dummy_effects</span><span class="p">(</span>
+                <span class="n">margeff</span><span class="p">,</span> <span class="n">exog</span><span class="p">,</span> <span class="n">dummy_idx</span><span class="p">,</span> <span class="n">transform</span><span class="p">,</span> <span class="bp">self</span><span class="p">,</span> <span class="n">params</span>
+            <span class="p">)</span>
+        <span class="k">return</span> <span class="n">margeff</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">exog</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="n">order</span><span class="o">=</span><span class="s2">"F"</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_derivative_predict</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">exog</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">transform</span><span class="o">=</span><span class="s2">"dydx"</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Derivative of the probabilities of the levels with respect to params.</span>
+
+<span class="sd">        Used for the standard errors of the marginal effects of dummy and</span>
+<span class="sd">        count variables.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        params : ndarray</span>
+<span class="sd">            Parameters for the model, (exog_coef, transformed_thresholds).</span>
+<span class="sd">        exog : ndarray, optional</span>
+<span class="sd">            The explanatory variables. If None, the exog of the model.</span>
+<span class="sd">        transform : {"dydx", "eydx"}, optional</span>
+<span class="sd">            With "eydx", the derivative of the log probabilities.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        ndarray</span>
+<span class="sd">            The derivatives with shape (nobs, k_levels, k_params).</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="n">exog</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">exog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span>
+        <span class="n">exog</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">exog</span><span class="p">)</span>
+        <span class="n">params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
+        <span class="n">dens</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_pdf_thresholds</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">exog</span><span class="p">)</span>
+        <span class="c1"># the derivative with respect to exog_coef</span>
+        <span class="n">dprob</span> <span class="o">=</span> <span class="n">dens</span><span class="p">[:,</span> <span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">dens</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">:]</span>
+        <span class="n">dexog</span> <span class="o">=</span> <span class="n">dprob</span><span class="p">[:,</span> <span class="p">:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="n">exog</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">,</span> <span class="p">:]</span>
+
+        <span class="c1"># The thresholds are t_m = p_0 + sum_{i=1}^m exp(p_i) for the</span>
+        <span class="c1"># transformed thresholds p, so that dt_m / dp_0 = 1 and</span>
+        <span class="c1"># dt_m / dp_i = exp(p_i) for 1 &lt;= i &lt;= m.</span>
+        <span class="n">th_params</span> <span class="o">=</span> <span class="n">params</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">k_vars</span> <span class="p">:]</span>
+        <span class="n">k_thresh</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">th_params</span><span class="p">)</span>
+        <span class="n">dthresh</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">tril</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">((</span><span class="n">k_thresh</span><span class="p">,</span> <span class="n">k_thresh</span><span class="p">)))</span>
+        <span class="n">dthresh</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">:]</span> <span class="o">*=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">th_params</span><span class="p">[</span><span class="mi">1</span><span class="p">:])</span>
+        <span class="c1"># the derivative of F(t_m - x b) with respect to p, with zeros for</span>
+        <span class="c1"># the infinite bounds, then of P(y = j) = F(t_j - x b) - F(t_{j-1} - x b)</span>
+        <span class="n">dcdf</span> <span class="o">=</span> <span class="n">dens</span><span class="p">[:,</span> <span class="p">:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">vstack</span><span class="p">(</span>
+            <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">k_thresh</span><span class="p">),</span> <span class="n">dthresh</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">k_thresh</span><span class="p">))</span>
+        <span class="p">)</span>
+        <span class="n">dthresh_params</span> <span class="o">=</span> <span class="n">dcdf</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">:]</span> <span class="o">-</span> <span class="n">dcdf</span><span class="p">[:,</span> <span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+
+        <span class="n">dmat</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">((</span><span class="n">dexog</span><span class="p">,</span> <span class="n">dthresh_params</span><span class="p">),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+        <span class="k">if</span> <span class="s2">"ey"</span> <span class="ow">in</span> <span class="n">transform</span><span class="p">:</span>
+            <span class="n">dmat</span> <span class="o">/=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">exog</span><span class="p">)[:,</span> <span class="p">:,</span> <span class="kc">None</span><span class="p">]</span>
+        <span class="k">return</span> <span class="n">dmat</span>
+
     <span class="k">def</span><span class="w"> </span><span class="nf">_bounds</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Integration bounds for the observation specific interval</span>
@@ -1370,6 +1502,124 @@
 <span class="sd">    mlefit : LikelihoodModelResults</span>
 <span class="sd">        The results of the maximum likelihood estimation.</span>
 <span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_get_endog_name</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">yname</span><span class="p">,</span> <span class="n">yname_list</span><span class="p">,</span> <span class="nb">all</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        The name of endog and the names of its levels.</span>
+
+<span class="sd">        All levels are returned whatever `all` is. Unlike MNLogit, no level</span>
+<span class="sd">        is dropped, and `all` only keeps the signature of</span>
+<span class="sd">        MultinomialResults._get_endog_name, which DiscreteMargins calls.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="n">yname</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">yname</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">endog_names</span>
+        <span class="k">if</span> <span class="n">yname_list</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">yname_list</span> <span class="o">=</span> <span class="p">[</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">yname</span><span class="si">}</span><span class="s2">=</span><span class="si">{</span><span class="n">label</span><span class="si">}</span><span class="s2">"</span> <span class="k">for</span> <span class="n">label</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">labels</span><span class="p">]</span>
+        <span class="k">return</span> <span class="n">yname</span><span class="p">,</span> <span class="n">yname_list</span>
+
+<div class="viewcode-block" id="OrderedResults.get_margeff">
+<a class="viewcode-back" href="../../../generated/statsmodels.miscmodels.ordinal_model.OrderedResults.get_margeff.html#statsmodels.miscmodels.ordinal_model.OrderedResults.get_margeff">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">get_margeff</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">at</span><span class="o">=</span><span class="s2">"overall"</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"dydx"</span><span class="p">,</span> <span class="n">atexog</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">dummy</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">count</span><span class="o">=</span><span class="kc">False</span>
+    <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Get marginal effects of the fitted model</span>
+
+<span class="sd">        The marginal effects are the effects of the explanatory variables on</span>
+<span class="sd">        the probability of each level of endog, as for MNLogit.</span>
+
+<span class="sd">        .. versionadded:: 0.16.0</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        at : {"overall", "mean", "median", "zero", "all"}, optional</span>
+<span class="sd">            Options are:</span>
+
+<span class="sd">            - 'overall', The average of the marginal effects at each</span>
+<span class="sd">              observation.</span>
+<span class="sd">            - 'mean', The marginal effects at the mean of each regressor.</span>
+<span class="sd">            - 'median', The marginal effects at the median of each regressor.</span>
+<span class="sd">            - 'zero', The marginal effects at zero for each regressor.</span>
+<span class="sd">            - 'all', The marginal effects at each observation. If `at` is all</span>
+<span class="sd">              only margeff will be available from the returned object.</span>
+
+<span class="sd">            Note that if `atexog` is specified, then marginal effects for all</span>
+<span class="sd">            variables not specified by `atexog` are calculated using the `at`</span>
+<span class="sd">            option.</span>
+<span class="sd">        method : {"dydx", "eyex", "dyex", "eydx"}, optional</span>
+<span class="sd">            Options are:</span>
+
+<span class="sd">            - 'dydx' - dy/dx - No transformation is made and marginal effects</span>
+<span class="sd">              are returned.  This is the default.</span>
+<span class="sd">            - 'eyex' - estimate elasticities of variables in `exog` --</span>
+<span class="sd">              d(lny)/d(lnx)</span>
+<span class="sd">            - 'dyex' - estimate semi-elasticity -- dy/d(lnx)</span>
+<span class="sd">            - 'eydx' - estimate semi-elasticity -- d(lny)/dx</span>
+
+<span class="sd">            Here y is the probability of a level. Note that transformations</span>
+<span class="sd">            are done after each observation is calculated. 'dyex' and 'eyex'</span>
+<span class="sd">            do not make sense for discrete variables.</span>
+<span class="sd">        atexog : dict or array_like, optional</span>
+<span class="sd">            Optionally, you can provide the exogenous variables over which to</span>
+<span class="sd">            get the marginal effects. If this is a dictionary, then the key is</span>
+<span class="sd">            the zero-indexed column number and the value of the dictionary is</span>
+<span class="sd">            the value of that variable, a scalar or one value for each</span>
+<span class="sd">            observation. If this is array_like, then it replaces the exog of</span>
+<span class="sd">            the model, each row is an observation and a 1-dim array is a single</span>
+<span class="sd">            observation. The other variables are set according to `at`.</span>
+<span class="sd">            Default is None for all explanatory variables.</span>
+<span class="sd">        dummy : bool, optional</span>
+<span class="sd">            If False, treats binary variables (if present) as continuous.  This</span>
+<span class="sd">            is the default.  Else if True, treats binary variables as</span>
+<span class="sd">            changing from 0 to 1.  Note that any variable that is either 0 or 1</span>
+<span class="sd">            is treated as binary.  Each binary variable is treated separately</span>
+<span class="sd">            for now.</span>
+<span class="sd">        count : bool, optional</span>
+<span class="sd">            If False, treats count variables (if present) as continuous.  This</span>
+<span class="sd">            is the default.  Else if True, the marginal effect is half the</span>
+<span class="sd">            change in the probabilities when the variable changes from its</span>
+<span class="sd">            value minus one to its value plus one.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        DiscreteMargins</span>
+<span class="sd">            The marginal effects, their standard errors, confidence intervals</span>
+<span class="sd">            and summary. ``margeff`` has shape ``(k_vars, k_levels)``, with</span>
+<span class="sd">            the levels in the order of ``model.labels``, and the shape</span>
+<span class="sd">            ``(nobs, k_vars, k_levels)`` if `at` is "all". See</span>
+<span class="sd">            `statsmodels.discrete.discrete_margins.DiscreteMargins`.</span>
+
+<span class="sd">        Raises</span>
+<span class="sd">        ------</span>
+<span class="sd">        NotImplementedError</span>
+<span class="sd">            If the model has an offset.</span>
+<span class="sd">        ValueError</span>
+<span class="sd">            If the model has no explanatory variables, if `at` or `method`</span>
+<span class="sd">            are not one of the options, and if `dummy` or `count` is True</span>
+<span class="sd">            with `at` "median" or "zero", or with `method` "eyex" or "dyex".</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        The probability of level j is ``F(t_j - x b) - F(t_{j-1} - x b)``,</span>
+<span class="sd">        where F is the distribution of the model and t are the thresholds.</span>
+<span class="sd">        Its derivative with respect to x is</span>
+<span class="sd">        ``(f(t_{j-1} - x b) - f(t_j - x b)) b``, where f is the density.</span>
+<span class="sd">        The effects on the probabilities of all levels sum to zero for</span>
+<span class="sd">        `method` "dydx" and "dyex".</span>
+
+<span class="sd">        The standard errors use the delta method with ``cov_params`` of the</span>
+<span class="sd">        results. The derivative of the effects of continuous variables with</span>
+<span class="sd">        respect to the parameters is computed by finite differences.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">offset</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s2">"Margins with offset are not available."</span><span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">k_vars</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="s2">"Marginal effects are not available for a model without "</span>
+                <span class="s2">"explanatory variables."</span>
+            <span class="p">)</span>
+        <span class="k">return</span> <span class="n">DiscreteMargins</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="p">(</span><span class="n">at</span><span class="p">,</span> <span class="n">method</span><span class="p">,</span> <span class="n">atexog</span><span class="p">,</span> <span class="n">dummy</span><span class="p">,</span> <span class="n">count</span><span class="p">))</span></div>
+
 
 <div class="viewcode-block" id="OrderedResults.pred_table">
 <a class="viewcode-back" href="../../../generated/statsmodels.miscmodels.ordinal_model.OrderedResults.pred_table.html#statsmodels.miscmodels.ordinal_model.OrderedResults.pred_table">[docs]</a>
