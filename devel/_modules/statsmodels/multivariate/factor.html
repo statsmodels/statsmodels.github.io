@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.multivariate.factor &#8212; statsmodels 0.16.0 (+7230)</title>
+    <title>statsmodels.multivariate.factor &#8212; statsmodels 0.16.0 (+7233)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+7230)" />
+  <meta name="docsearch:version" content="0.16.0 (+7233)" />
     <meta name="docbuild:last-update" content="Dec 21, 2026"/>
   
     
@@ -581,6 +581,9 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">.factor_rotation</span><span class="w"> </span><span class="kn">import</span> <span class="n">promax</span><span class="p">,</span> <span class="n">rotate_factors</span>
 
 <span class="n">_opt_defaults</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"gtol"</span><span class="p">:</span> <span class="mf">1e-7</span><span class="p">}</span>
+<span class="c1"># The number of times ML estimation restarts the optimizer from where it</span>
+<span class="c1"># stopped without convergence</span>
+<span class="n">_ml_restarts</span> <span class="o">=</span> <span class="mi">3</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_column_signs</span><span class="p">(</span><span class="n">loadings</span><span class="p">):</span>
@@ -600,6 +603,65 @@
 <span class="sd">        loadings by these signs fixes it.</span>
 <span class="sd">    """</span>
     <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">loadings</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_principal_axis</span><span class="p">(</span><span class="n">R</span><span class="p">,</span> <span class="n">n_factor</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">maxiter</span><span class="p">,</span> <span class="n">tol</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Iterated principal axis factoring</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    R : ndarray</span>
+<span class="sd">        The correlation matrix.  Its diagonal is overwritten.</span>
+<span class="sd">    n_factor : int</span>
+<span class="sd">        The number of factors to extract.</span>
+<span class="sd">    c : ndarray</span>
+<span class="sd">        The initial communalities.</span>
+<span class="sd">    maxiter : int</span>
+<span class="sd">        Maximum number of iterations.</span>
+<span class="sd">    tol : float</span>
+<span class="sd">        The iterations stop when the norm of the change in the</span>
+<span class="sd">        communalities is less than `tol`.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    loadings : ndarray</span>
+<span class="sd">        The loadings, one column for each factor with a positive eigenvalue,</span>
+<span class="sd">        at most `n_factor`, in the order of decreasing eigenvalues.</span>
+<span class="sd">    communality : ndarray</span>
+<span class="sd">        The communalities, the sums of the squared loadings.</span>
+<span class="sd">    eigenvals : ndarray</span>
+<span class="sd">        The eigenvalues of the reduced correlation matrix at the last</span>
+<span class="sd">        iteration, in decreasing order.</span>
+<span class="sd">    """</span>
+    <span class="c1"># Iterative communality estimation</span>
+    <span class="n">eigenvals</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">maxiter</span><span class="p">):</span>
+        <span class="c1"># Get eigenvalues/eigenvectors of R with diag replaced by</span>
+        <span class="c1"># communality</span>
+        <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">R</span><span class="p">)):</span>
+            <span class="n">R</span><span class="p">[</span><span class="n">j</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="o">=</span> <span class="n">c</span><span class="p">[</span><span class="n">j</span><span class="p">]</span>
+        <span class="n">L</span><span class="p">,</span> <span class="n">V</span> <span class="o">=</span> <span class="n">eigh</span><span class="p">(</span><span class="n">R</span><span class="p">,</span> <span class="n">UPLO</span><span class="o">=</span><span class="s2">"U"</span><span class="p">)</span>
+        <span class="n">c_last</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">c</span><span class="p">)</span>
+        <span class="n">ind</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">argsort</span><span class="p">(</span><span class="n">L</span><span class="p">)</span>
+        <span class="n">ind</span> <span class="o">=</span> <span class="n">ind</span><span class="p">[::</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+        <span class="n">L</span> <span class="o">=</span> <span class="n">L</span><span class="p">[</span><span class="n">ind</span><span class="p">]</span>
+        <span class="n">n_pos</span> <span class="o">=</span> <span class="p">(</span><span class="n">L</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+        <span class="n">V</span> <span class="o">=</span> <span class="n">V</span><span class="p">[:,</span> <span class="n">ind</span><span class="p">]</span>
+        <span class="n">eigenvals</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">L</span><span class="p">)</span>
+
+        <span class="c1"># Select eigenvectors with positive eigenvalues</span>
+        <span class="n">n</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">min</span><span class="p">([</span><span class="n">n_pos</span><span class="p">,</span> <span class="n">n_factor</span><span class="p">])</span>
+        <span class="n">sL</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">L</span><span class="p">[:</span><span class="n">n</span><span class="p">]))</span>
+        <span class="n">V</span> <span class="o">=</span> <span class="n">V</span><span class="p">[:,</span> <span class="p">:</span><span class="n">n</span><span class="p">]</span>
+
+        <span class="c1"># Calculate new loadings and communality</span>
+        <span class="n">A</span> <span class="o">=</span> <span class="n">V</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">sL</span><span class="p">)</span>
+        <span class="n">c</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">norm</span><span class="p">(</span><span class="n">c_last</span> <span class="o">-</span> <span class="n">c</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">tol</span><span class="p">:</span>
+            <span class="k">break</span>
+
+    <span class="k">return</span> <span class="n">A</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">eigenvals</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_check_args_1</span><span class="p">(</span><span class="n">endog</span><span class="p">,</span> <span class="n">n_factor</span><span class="p">,</span> <span class="n">corr</span><span class="p">,</span> <span class="n">nobs</span><span class="p">):</span>
@@ -850,7 +912,8 @@
 <span class="sd">        start : tuple of (ndarray, ndarray), optional</span>
 <span class="sd">            Starting values for the loadings (k_endog x n_factor) and the</span>
 <span class="sd">            uniquenesses (k_endog), only used for ML estimation. If None,</span>
-<span class="sd">            starting values are obtained using the EM algorithm.</span>
+<span class="sd">            the start is the principal axis solution if `rng` is None, and</span>
+<span class="sd">            random otherwise, see `rng`.</span>
 <span class="sd">        opt_method : str, optional</span>
 <span class="sd">            Optimization method for ML estimation, passed to</span>
 <span class="sd">            ``scipy.optimize.minimize``.</span>
@@ -859,15 +922,25 @@
 <span class="sd">            ``scipy.optimize.minimize``), only used for ML estimation.  The</span>
 <span class="sd">            default is ``{"gtol": 1e-7}``.</span>
 <span class="sd">        em_iter : int, optional</span>
-<span class="sd">            The number of EM iterations before starting gradient optimization,</span>
-<span class="sd">            only used for ML estimation.</span>
+<span class="sd">            The number of EM iterations after the random start, only used</span>
+<span class="sd">            for ML estimation when `rng` is given and `start` is None.</span>
 <span class="sd">        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional</span>
-<span class="sd">            If `rng` is None, a new ``Generator`` is created using fresh</span>
-<span class="sd">            entropy from the operating system. If `rng` is an int or array</span>
-<span class="sd">            of ints, a new ``Generator`` is created, seeded with `rng`. If</span>
-<span class="sd">            `rng` is already a ``Generator`` or ``RandomState`` instance,</span>
-<span class="sd">            that instance is used. Only used for ML estimation to generate</span>
-<span class="sd">            starting values when `start` is None.</span>
+<span class="sd">            Only used for ML estimation when `start` is None.  If `rng` is</span>
+<span class="sd">            None, the start is the principal axis solution (see Notes), so</span>
+<span class="sd">            that the estimates do not change from run to run.  Otherwise</span>
+<span class="sd">            the start is random: loadings that are 0.1 times standard</span>
+<span class="sd">            normal draws from `rng`, and uniquenesses 0.5, followed by</span>
+<span class="sd">            `em_iter` iterations of the EM algorithm.  If `rng` is an int</span>
+<span class="sd">            or array of ints, a new ``Generator`` is created, seeded with</span>
+<span class="sd">            `rng`. If `rng` is already a ``Generator`` or ``RandomState``</span>
+<span class="sd">            instance, that instance is used.</span>
+
+<span class="sd">            .. versionchanged:: 0.16.0</span>
+
+<span class="sd">               If `rng` is None, the start is the principal axis solution.</span>
+<span class="sd">               Before, the start was random, from a ``Generator`` created</span>
+<span class="sd">               with fresh entropy from the operating system, so that the</span>
+<span class="sd">               estimates could change from run to run.</span>
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
@@ -882,18 +955,38 @@
 <span class="sd">        as one that is antisymmetric in the variables, can still differ in</span>
 <span class="sd">        sign between ML fits from different starting values.</span>
 
+<span class="sd">        Under ML estimation, the columns of the loadings are ordered by</span>
+<span class="sd">        decreasing sums of squared loadings, as they are by the principal</span>
+<span class="sd">        axis method, where these sums are the eigenvalues.</span>
+
+<span class="sd">        The default start of ML estimation is the principal axis solution</span>
+<span class="sd">        (method 'pa' with ``smc=True`` and the default `maxiter` and `tol`)</span>
+<span class="sd">        with the uniquenesses ``1 - communality`` clipped to [0.005, 1].</span>
+<span class="sd">        If the optimizer stops without convergence, which happens mostly</span>
+<span class="sd">        when a uniqueness approaches zero (a Heywood case), it is restarted</span>
+<span class="sd">        from where it stopped, at most three times, and `mle_retvals` holds</span>
+<span class="sd">        the result of the last run.</span>
+
 <span class="sd">        .. versionchanged:: 0.16.0</span>
 
 <span class="sd">           The columns of the loadings are signed so that their sums are</span>
 <span class="sd">           nonnegative.  Before, the signs were left to the solver, so that</span>
 <span class="sd">           ML fits with different `rng`, or with `rng` None, could return</span>
 <span class="sd">           loadings with opposite signs.</span>
+
+<span class="sd">           Under ML estimation, the start is the principal axis solution</span>
+<span class="sd">           if `rng` is None, the optimizer is restarted after a stop without</span>
+<span class="sd">           convergence, and the columns of the loadings are ordered by</span>
+<span class="sd">           decreasing sums of squared loadings.  Before, the start was</span>
+<span class="sd">           always random, the optimizer ran once, and the order of the</span>
+<span class="sd">           columns was that of an eigen decomposition, not sorted.</span>
 <span class="sd">        """</span>
         <span class="n">method</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">method</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span>
         <span class="k">if</span> <span class="n">method</span> <span class="o">==</span> <span class="s2">"pa"</span><span class="p">:</span>
             <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_fit_pa</span><span class="p">(</span><span class="n">maxiter</span><span class="o">=</span><span class="n">maxiter</span><span class="p">,</span> <span class="n">tol</span><span class="o">=</span><span class="n">tol</span><span class="p">)</span>
         <span class="k">elif</span> <span class="n">method</span> <span class="o">==</span> <span class="s2">"ml"</span><span class="p">:</span>
-            <span class="n">rng</span> <span class="o">=</span> <span class="n">check_random_state</span><span class="p">(</span><span class="n">rng</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">rng</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">rng</span> <span class="o">=</span> <span class="n">check_random_state</span><span class="p">(</span><span class="n">rng</span><span class="p">)</span>
             <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_fit_ml</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="n">em_iter</span><span class="p">,</span> <span class="n">opt_method</span><span class="p">,</span> <span class="n">opt</span><span class="p">,</span> <span class="n">rng</span><span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
             <span class="n">msg</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"Unknown factor extraction approach '</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">method</span><span class="si">}</span><span class="s2">'"</span>
@@ -941,32 +1034,7 @@
         <span class="k">else</span><span class="p">:</span>
             <span class="n">c</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">R</span><span class="p">))</span>
 
-        <span class="c1"># Iterative communality estimation</span>
-        <span class="n">eigenvals</span> <span class="o">=</span> <span class="kc">None</span>
-        <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">maxiter</span><span class="p">):</span>
-            <span class="c1"># Get eigenvalues/eigenvectors of R with diag replaced by</span>
-            <span class="c1"># communality</span>
-            <span class="k">for</span> <span class="n">j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">R</span><span class="p">)):</span>
-                <span class="n">R</span><span class="p">[</span><span class="n">j</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="o">=</span> <span class="n">c</span><span class="p">[</span><span class="n">j</span><span class="p">]</span>
-            <span class="n">L</span><span class="p">,</span> <span class="n">V</span> <span class="o">=</span> <span class="n">eigh</span><span class="p">(</span><span class="n">R</span><span class="p">,</span> <span class="n">UPLO</span><span class="o">=</span><span class="s2">"U"</span><span class="p">)</span>
-            <span class="n">c_last</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">c</span><span class="p">)</span>
-            <span class="n">ind</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">argsort</span><span class="p">(</span><span class="n">L</span><span class="p">)</span>
-            <span class="n">ind</span> <span class="o">=</span> <span class="n">ind</span><span class="p">[::</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
-            <span class="n">L</span> <span class="o">=</span> <span class="n">L</span><span class="p">[</span><span class="n">ind</span><span class="p">]</span>
-            <span class="n">n_pos</span> <span class="o">=</span> <span class="p">(</span><span class="n">L</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
-            <span class="n">V</span> <span class="o">=</span> <span class="n">V</span><span class="p">[:,</span> <span class="n">ind</span><span class="p">]</span>
-            <span class="n">eigenvals</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">L</span><span class="p">)</span>
-
-            <span class="c1"># Select eigenvectors with positive eigenvalues</span>
-            <span class="n">n</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">min</span><span class="p">([</span><span class="n">n_pos</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">n_factor</span><span class="p">])</span>
-            <span class="n">sL</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">L</span><span class="p">[:</span><span class="n">n</span><span class="p">]))</span>
-            <span class="n">V</span> <span class="o">=</span> <span class="n">V</span><span class="p">[:,</span> <span class="p">:</span><span class="n">n</span><span class="p">]</span>
-
-            <span class="c1"># Calculate new loadings and communality</span>
-            <span class="n">A</span> <span class="o">=</span> <span class="n">V</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">sL</span><span class="p">)</span>
-            <span class="n">c</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
-            <span class="k">if</span> <span class="n">norm</span><span class="p">(</span><span class="n">c_last</span> <span class="o">-</span> <span class="n">c</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">tol</span><span class="p">:</span>
-                <span class="k">break</span>
+        <span class="n">A</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">eigenvals</span> <span class="o">=</span> <span class="n">_principal_axis</span><span class="p">(</span><span class="n">R</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">n_factor</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">maxiter</span><span class="p">,</span> <span class="n">tol</span><span class="p">)</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">eigenvals</span> <span class="o">=</span> <span class="n">eigenvals</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">communality</span> <span class="o">=</span> <span class="n">c</span>
@@ -1113,22 +1181,19 @@
 <span class="sd">        ----------</span>
 <span class="sd">        start : None or tuple of (ndarray, ndarray)</span>
 <span class="sd">            Starting values for the loadings and uniquenesses. If None,</span>
-<span class="sd">            starting values are obtained using the EM algorithm.</span>
+<span class="sd">            the principal axis solution is used if `rng` is None, and</span>
+<span class="sd">            otherwise random loadings followed by `em_iter` iterations of</span>
+<span class="sd">            the EM algorithm.</span>
 <span class="sd">        em_iter : int</span>
-<span class="sd">            The number of EM iterations before starting gradient</span>
-<span class="sd">            optimization.</span>
+<span class="sd">            The number of EM iterations after the random start.</span>
 <span class="sd">        opt_method : str</span>
 <span class="sd">            Optimization method used by `scipy.optimize.minimize`.</span>
 <span class="sd">        opt : dict or None</span>
 <span class="sd">            Keyword arguments passed to the optimizer.</span>
-<span class="sd">        rng : int, array_like of int, numpy.random.Generator, numpy.random.RandomState, optional</span>
+<span class="sd">        rng : numpy.random.Generator or numpy.random.RandomState, optional</span>
 <span class="sd">            Random number generator used to draw starting values when</span>
-<span class="sd">            `start` is None. If `rng` is None, a new ``Generator`` is</span>
-<span class="sd">            created using fresh entropy from the operating system. If</span>
-<span class="sd">            `rng` is an int or array of ints, a new ``Generator`` is</span>
-<span class="sd">            created, seeded with `rng`. If `rng` is already a</span>
-<span class="sd">            ``Generator`` or ``RandomState`` instance, that instance is</span>
-<span class="sd">            used.</span>
+<span class="sd">            `start` is None.  If None, the start is the principal axis</span>
+<span class="sd">            solution.</span>
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
@@ -1137,7 +1202,10 @@
 <span class="sd">        """</span>
 
         <span class="c1"># Starting values</span>
-        <span class="k">if</span> <span class="n">start</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">start</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">rng</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">load</span><span class="p">,</span> <span class="n">uniq</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_start_pa</span><span class="p">()</span>
+            <span class="n">start</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_pack</span><span class="p">(</span><span class="n">load</span><span class="p">,</span> <span class="n">uniq</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">start</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">load</span><span class="p">,</span> <span class="n">uniq</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_fit_ml_em</span><span class="p">(</span><span class="n">em_iter</span><span class="p">,</span> <span class="n">rng</span><span class="p">)</span>
             <span class="n">start</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_pack</span><span class="p">(</span><span class="n">load</span><span class="p">,</span> <span class="n">uniq</span><span class="p">)</span>
         <span class="k">elif</span> <span class="nb">len</span><span class="p">(</span><span class="n">start</span><span class="p">)</span> <span class="o">==</span> <span class="mi">2</span><span class="p">:</span>
@@ -1154,10 +1222,19 @@
         <span class="k">def</span><span class="w"> </span><span class="nf">nscore</span><span class="p">(</span><span class="n">par</span><span class="p">):</span>
             <span class="k">return</span> <span class="o">-</span><span class="bp">self</span><span class="o">.</span><span class="n">score</span><span class="p">(</span><span class="n">par</span><span class="p">)</span>
 
-        <span class="c1"># Do the optimization</span>
+        <span class="c1"># Do the optimization.  If the optimizer stops without convergence,</span>
+        <span class="c1"># which happens mostly near a uniqueness of zero, it is restarted</span>
+        <span class="c1"># from where it stopped, with the loadings rotated as in the results</span>
+        <span class="c1"># (the same log-likelihood) and a new approximation of the Hessian.</span>
         <span class="k">if</span> <span class="n">opt</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">opt</span> <span class="o">=</span> <span class="n">_opt_defaults</span>
         <span class="n">r</span> <span class="o">=</span> <span class="n">minimize</span><span class="p">(</span><span class="n">nloglike</span><span class="p">,</span> <span class="n">start</span><span class="p">,</span> <span class="n">jac</span><span class="o">=</span><span class="n">nscore</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">opt_method</span><span class="p">,</span> <span class="n">options</span><span class="o">=</span><span class="n">opt</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">_ml_restarts</span><span class="p">):</span>
+            <span class="k">if</span> <span class="n">r</span><span class="o">.</span><span class="n">success</span><span class="p">:</span>
+                <span class="k">break</span>
+            <span class="n">uniq</span><span class="p">,</span> <span class="n">load</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_unpack</span><span class="p">(</span><span class="n">r</span><span class="o">.</span><span class="n">x</span><span class="p">)</span>
+            <span class="n">start</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_pack</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_rotate</span><span class="p">(</span><span class="n">load</span><span class="p">,</span> <span class="n">uniq</span><span class="p">),</span> <span class="n">uniq</span><span class="p">)</span>
+            <span class="n">r</span> <span class="o">=</span> <span class="n">minimize</span><span class="p">(</span><span class="n">nloglike</span><span class="p">,</span> <span class="n">start</span><span class="p">,</span> <span class="n">jac</span><span class="o">=</span><span class="n">nscore</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">opt_method</span><span class="p">,</span> <span class="n">options</span><span class="o">=</span><span class="n">opt</span><span class="p">)</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="n">r</span><span class="o">.</span><span class="n">success</span><span class="p">:</span>
             <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span><span class="s2">"Fitting did not converge"</span><span class="p">,</span> <span class="n">ConvergenceWarning</span><span class="p">,</span> <span class="n">stacklevel</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
         <span class="n">par</span> <span class="o">=</span> <span class="n">r</span><span class="o">.</span><span class="n">x</span>
@@ -1168,9 +1245,11 @@
                 <span class="s2">"Some uniquenesses are nearly zero"</span><span class="p">,</span> <span class="n">EstimationWarning</span><span class="p">,</span> <span class="n">stacklevel</span><span class="o">=</span><span class="mi">2</span>
             <span class="p">)</span>
 
-        <span class="c1"># Rotate solution to satisfy IC3 of Bai and Li, and sign the factors</span>
+        <span class="c1"># Rotate solution to satisfy IC3 of Bai and Li, sign the factors and</span>
+        <span class="c1"># order them by decreasing sums of squared loadings</span>
         <span class="n">load</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_rotate</span><span class="p">(</span><span class="n">load</span><span class="p">,</span> <span class="n">uniq</span><span class="p">)</span>
         <span class="n">load</span> <span class="o">=</span> <span class="n">load</span> <span class="o">*</span> <span class="n">_column_signs</span><span class="p">(</span><span class="n">load</span><span class="p">)</span>
+        <span class="n">load</span> <span class="o">=</span> <span class="n">load</span><span class="p">[:,</span> <span class="n">np</span><span class="o">.</span><span class="n">argsort</span><span class="p">(</span><span class="o">-</span><span class="p">(</span><span class="n">load</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="n">kind</span><span class="o">=</span><span class="s2">"stable"</span><span class="p">)]</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">uniqueness</span> <span class="o">=</span> <span class="n">uniq</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">communality</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">uniq</span>
@@ -1178,6 +1257,32 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">mle_retvals</span> <span class="o">=</span> <span class="n">r</span>
 
         <span class="k">return</span> <span class="n">FactorResults</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_start_pa</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        The principal axis solution as the start of ML estimation</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        load : ndarray</span>
+<span class="sd">            The principal axis loadings, from the squared multiple</span>
+<span class="sd">            correlations, signed as in the results, with a column of zeros</span>
+<span class="sd">            for each factor without a positive eigenvalue.</span>
+<span class="sd">        uniq : ndarray</span>
+<span class="sd">            The uniquenesses of the loadings, clipped to [0.005, 1].</span>
+<span class="sd">        """</span>
+        <span class="c1"># The squared multiple correlations 1 - 1 / diag(inv(corr)), from</span>
+        <span class="c1"># the eigenvalues bounded away from zero, so that the variables of a</span>
+        <span class="c1"># singular correlation matrix that depend on others get 1 rather</span>
+        <span class="c1"># than raising</span>
+        <span class="n">eigenvals</span><span class="p">,</span> <span class="n">eigenvecs</span> <span class="o">=</span> <span class="n">eigh</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">corr</span><span class="p">)</span>
+        <span class="n">eigenvals</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="n">eigenvals</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span> <span class="o">*</span> <span class="n">eigenvals</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+        <span class="n">smc</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">-</span> <span class="mi">1</span> <span class="o">/</span> <span class="p">(</span><span class="n">eigenvecs</span><span class="o">**</span><span class="mi">2</span> <span class="o">/</span> <span class="n">eigenvals</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+        <span class="n">pa_load</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">_principal_axis</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">corr</span><span class="o">.</span><span class="n">copy</span><span class="p">(),</span> <span class="bp">self</span><span class="o">.</span><span class="n">n_factor</span><span class="p">,</span> <span class="n">smc</span><span class="p">,</span> <span class="mi">50</span><span class="p">,</span> <span class="mf">1e-8</span><span class="p">)</span>
+        <span class="n">load</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="bp">self</span><span class="o">.</span><span class="n">k_endog</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">n_factor</span><span class="p">))</span>
+        <span class="n">load</span><span class="p">[:,</span> <span class="p">:</span> <span class="n">pa_load</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]]</span> <span class="o">=</span> <span class="n">pa_load</span> <span class="o">*</span> <span class="n">_column_signs</span><span class="p">(</span><span class="n">pa_load</span><span class="p">)</span>
+        <span class="n">uniq</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="p">(</span><span class="n">load</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">1</span><span class="p">),</span> <span class="mf">0.005</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">load</span><span class="p">,</span> <span class="n">uniq</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_fit_ml_em</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="nb">iter</span><span class="p">,</span> <span class="n">rng</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
@@ -1314,7 +1419,8 @@
 <span class="sd">        iteration of the principal axis method; not available under ML</span>
 <span class="sd">        estimation.</span>
 <span class="sd">    mle_retvals : scipy.optimize.OptimizeResult</span>
-<span class="sd">        The result of the optimizer; only available under ML estimation.</span>
+<span class="sd">        The result of the optimizer, of its last run if it was restarted;</span>
+<span class="sd">        only available under ML estimation.</span>
 <span class="sd">    n_comp : int</span>
 <span class="sd">        Number of components (factors)</span>
 <span class="sd">    nobs : int or None</span>
