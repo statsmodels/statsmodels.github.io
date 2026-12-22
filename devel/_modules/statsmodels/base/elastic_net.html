@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.base.elastic_net &#8212; statsmodels 0.16.0 (+7354)</title>
+    <title>statsmodels.base.elastic_net &#8212; statsmodels 0.16.0 (+7369)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+7354)" />
+  <meta name="docsearch:version" content="0.16.0 (+7369)" />
     <meta name="docbuild:last-update" content="Dec 22, 2026"/>
   
     
@@ -560,12 +560,19 @@
                   
   <h1>Source code for statsmodels.base.elastic_net</h1><div class="highlight"><pre>
 <span></span><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pandas.api.types</span><span class="w"> </span><span class="kn">import</span> <span class="n">is_integer_dtype</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.base.l1_slsqp</span><span class="w"> </span><span class="kn">import</span> <span class="n">fit_l1_slsqp</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.base.model</span><span class="w"> </span><span class="kn">import</span> <span class="n">Results</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">statsmodels.base.wrapper</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">wrap</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._decorators</span><span class="w"> </span><span class="kn">import</span> <span class="n">cache_readonly</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">array_like</span><span class="p">,</span> <span class="n">string_like</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">array_like</span><span class="p">,</span>
+    <span class="n">is_default_index</span><span class="p">,</span>
+    <span class="n">match_by_labels</span><span class="p">,</span>
+    <span class="n">string_like</span><span class="p">,</span>
+<span class="p">)</span>
 
 <span class="sd">"""</span>
 <span class="sd">Elastic net regularization.</span>
@@ -602,6 +609,64 @@
 <span class="sd">    expanded data.</span>
 <span class="sd">    """</span>
     <span class="k">return</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="s2">"wnobs"</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">nobs</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_match_alpha</span><span class="p">(</span><span class="n">alpha</span><span class="p">,</span> <span class="n">names</span><span class="p">,</span> <span class="n">func</span><span class="p">,</span> <span class="n">lookup</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Match the labels of a Series of penalty weights to the parameter names</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    alpha : object</span>
+<span class="sd">        The penalty weight as given to ``fit_regularized``. Only a Series is</span>
+<span class="sd">        changed.</span>
+<span class="sd">    names : list</span>
+<span class="sd">        The names of the parameters that the weights belong to.</span>
+<span class="sd">    func : str</span>
+<span class="sd">        The name of the method, used in messages.</span>
+<span class="sd">    lookup : bool, optional</span>
+<span class="sd">        True if the fit reads the weights with ``alpha[k]``, which looks up</span>
+<span class="sd">        the label ``k`` of a Series. Such a Series with labels that are not</span>
+<span class="sd">        integers raised a ``KeyError``, and one with integer labels was read</span>
+<span class="sd">        by label, which is matching by label if the names are 0, 1, ...,</span>
+<span class="sd">        k - 1. In these cases it is matched by label regardless of the</span>
+<span class="sd">        option ``future.match_labels``. Otherwise a Series with integer</span>
+<span class="sd">        labels is returned unchanged unless it is matched, so that it is</span>
+<span class="sd">        read by label as before.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    object</span>
+<span class="sd">        `alpha` if it is not a Series. A Series with one value is the weight</span>
+<span class="sd">        of every parameter if there is more than one parameter, returned as</span>
+<span class="sd">        an array, or as a scalar if `lookup` is True. Other Series are paired</span>
+<span class="sd">        with the parameters by label or by position (see</span>
+<span class="sd">        ``match_by_labels``) and returned as an ndarray, except as described</span>
+<span class="sd">        under `lookup`.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">alpha</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">alpha</span>
+    <span class="n">names</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">Index</span><span class="p">(</span><span class="n">names</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">alpha</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">names</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="c1"># one weight for all of the parameters, as an array of length 1 is,</span>
+        <span class="c1"># or as a scalar where alpha[k] is read</span>
+        <span class="k">return</span> <span class="n">alpha</span><span class="o">.</span><span class="n">iloc</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="k">if</span> <span class="n">lookup</span> <span class="k">else</span> <span class="n">alpha</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
+    <span class="c1"># alpha[k] raises for labels that are not integers, and is the same as</span>
+    <span class="c1"># matching by label for the names 0, 1, ..., k - 1</span>
+    <span class="n">integer_labels</span> <span class="o">=</span> <span class="n">is_integer_dtype</span><span class="p">(</span><span class="n">alpha</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span>
+    <span class="n">match</span> <span class="o">=</span> <span class="n">match_by_labels</span><span class="p">(</span>
+        <span class="n">alpha</span><span class="p">,</span>
+        <span class="n">names</span><span class="o">=</span><span class="p">[</span><span class="s2">"alpha"</span><span class="p">],</span>
+        <span class="n">func</span><span class="o">=</span><span class="n">func</span><span class="p">,</span>
+        <span class="n">reference</span><span class="o">=</span><span class="n">names</span><span class="p">,</span>
+        <span class="n">reference_name</span><span class="o">=</span><span class="s2">"the parameter names"</span><span class="p">,</span>
+        <span class="n">always</span><span class="o">=</span><span class="n">lookup</span> <span class="ow">and</span> <span class="p">(</span><span class="ow">not</span> <span class="n">integer_labels</span> <span class="ow">or</span> <span class="n">is_default_index</span><span class="p">(</span><span class="n">names</span><span class="p">)),</span>
+        <span class="n">stacklevel</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">alpha</span> <span class="o">=</span> <span class="n">match</span><span class="o">.</span><span class="n">arrays</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+    <span class="k">if</span> <span class="n">lookup</span> <span class="ow">and</span> <span class="n">integer_labels</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">match</span><span class="o">.</span><span class="n">matched</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">alpha</span>
+    <span class="k">return</span> <span class="n">alpha</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_gen_npfuncs</span><span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">L1_wt</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="n">loglike_kwds</span><span class="p">,</span> <span class="n">score_kwds</span><span class="p">,</span> <span class="n">hess_kwds</span><span class="p">):</span>
@@ -833,7 +898,21 @@
 <span class="sd">        The penalty weight.  If a scalar, the same penalty weight</span>
 <span class="sd">        applies to all variables in the model.  If a vector, it</span>
 <span class="sd">        must have the same length as `params`, and contains a</span>
-<span class="sd">        penalty weight for each coefficient.</span>
+<span class="sd">        penalty weight for each coefficient.  The index of a Series is</span>
+<span class="sd">        matched to the parameter names, see :ref:`labelled_inputs`.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           For coordinate descent, a Series whose labels are not integers</span>
+<span class="sd">           is matched to the parameter names, and a Series with one value</span>
+<span class="sd">           is the weight of every parameter. Before, both raised an</span>
+<span class="sd">           exception.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           An array with one value is the weight of every parameter, as a</span>
+<span class="sd">           scalar is. Before, it raised an IndexError with coordinate</span>
+<span class="sd">           descent.</span>
 <span class="sd">    L1_wt : float, optional</span>
 <span class="sd">        The fraction of the penalty given to the L1 penalty term.</span>
 <span class="sd">        Must be between 0 and 1 (inclusive).  If 0, the fit is</span>
@@ -987,16 +1066,32 @@
     <span class="n">score_kwds</span> <span class="o">=</span> <span class="p">{}</span> <span class="k">if</span> <span class="n">score_kwds</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">score_kwds</span>
     <span class="n">hess_kwds</span> <span class="o">=</span> <span class="p">{}</span> <span class="k">if</span> <span class="n">hess_kwds</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">hess_kwds</span>
 
-    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">isscalar</span><span class="p">(</span><span class="n">alpha</span><span class="p">):</span>
-        <span class="n">alpha</span> <span class="o">=</span> <span class="n">alpha</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">k_exog</span><span class="p">)</span>
-
     <span class="n">method</span> <span class="o">=</span> <span class="n">string_like</span><span class="p">(</span>
         <span class="n">method</span><span class="p">,</span>
         <span class="s2">"method"</span><span class="p">,</span>
         <span class="n">options</span><span class="o">=</span><span class="p">(</span><span class="s2">"coord_descent"</span><span class="p">,</span> <span class="s2">"elastic_net"</span><span class="p">,</span> <span class="s2">"l1_slsqp"</span><span class="p">),</span>
         <span class="n">lower</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
     <span class="p">)</span>
-    <span class="k">if</span> <span class="n">method</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"coord_descent"</span><span class="p">,</span> <span class="s2">"elastic_net"</span><span class="p">):</span>
+    <span class="n">coord_descent</span> <span class="o">=</span> <span class="n">method</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"coord_descent"</span><span class="p">,</span> <span class="s2">"elastic_net"</span><span class="p">)</span>
+    <span class="n">alpha</span> <span class="o">=</span> <span class="n">_match_alpha</span><span class="p">(</span>
+        <span class="n">alpha</span><span class="p">,</span>
+        <span class="n">model</span><span class="o">.</span><span class="n">exog_names</span><span class="p">,</span>
+        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">model</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">.fit_regularized"</span><span class="p">,</span>
+        <span class="n">lookup</span><span class="o">=</span><span class="n">coord_descent</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="k">if</span> <span class="p">(</span>
+        <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isscalar</span><span class="p">(</span><span class="n">alpha</span><span class="p">)</span>
+        <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">alpha</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">)</span>
+        <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">size</span><span class="p">(</span><span class="n">alpha</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span>
+        <span class="ow">and</span> <span class="n">k_exog</span> <span class="o">!=</span> <span class="mi">1</span>
+    <span class="p">):</span>
+        <span class="c1"># an array with one value is the weight of every parameter, as a</span>
+        <span class="c1"># scalar and a Series with one value are</span>
+        <span class="n">alpha</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">alpha</span><span class="p">)</span><span class="o">.</span><span class="n">ravel</span><span class="p">()[</span><span class="mi">0</span><span class="p">]</span>
+    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">isscalar</span><span class="p">(</span><span class="n">alpha</span><span class="p">):</span>
+        <span class="n">alpha</span> <span class="o">=</span> <span class="n">alpha</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">k_exog</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">coord_descent</span><span class="p">:</span>
         <span class="n">params</span><span class="p">,</span> <span class="n">itr</span><span class="p">,</span> <span class="n">converged</span> <span class="o">=</span> <span class="n">_coord_descent</span><span class="p">(</span>
             <span class="n">model</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="n">L1_wt</span><span class="p">,</span> <span class="n">start_params</span><span class="p">,</span> <span class="n">maxiter</span><span class="p">,</span> <span class="n">cnvrg_tol</span><span class="p">,</span>
             <span class="n">zero_tol</span><span class="p">,</span> <span class="n">check_step</span><span class="p">,</span> <span class="n">loglike_kwds</span><span class="p">,</span> <span class="n">score_kwds</span><span class="p">,</span> <span class="n">hess_kwds</span><span class="p">)</span>
