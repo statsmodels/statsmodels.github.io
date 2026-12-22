@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.regression.linear_model &#8212; statsmodels 0.16.0 (+7446)</title>
+    <title>statsmodels.regression.linear_model &#8212; statsmodels 0.16.0 (+7462)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+7446)" />
+  <meta name="docsearch:version" content="0.16.0 (+7462)" />
     <meta name="docbuild:last-update" content="Dec 22, 2026"/>
   
     
@@ -611,6 +611,7 @@
     <span class="n">_ELRegOpts</span><span class="p">,</span>
     <span class="n">_param_units</span><span class="p">,</span>
     <span class="n">_subset_impossible</span><span class="p">,</span>
+    <span class="n">_subset_starts</span><span class="p">,</span>
 <span class="p">)</span>
 
 <span class="c1"># need import in module instead of lazily to copy `__doc__`</span>
@@ -5784,6 +5785,31 @@
 <span class="sd">           Such `b0_vals` gave a large finite statistic, which depended on</span>
 <span class="sd">           the iteration limit of the Newton iteration.</span>
 
+<span class="sd">        If no weights meet the hypothesis at the least squares estimates in</span>
+<span class="sd">        this case, the search also starts from the value of the constant</span>
+<span class="sd">        with the smallest statistic among values at which some weights do,</span>
+<span class="sd">        and the smaller minimum at which the Newton iteration converges is</span>
+<span class="sd">        used.  With stochastic regressors, whether weights meet the</span>
+<span class="sd">        hypothesis does not change between two consecutive values of the</span>
+<span class="sd">        differences above divided by the constant, and a linear program</span>
+<span class="sd">        checks a value between each pair, or between 64 pairs evenly spread</span>
+<span class="sd">        over them if there are more.  If every pair is checked and none</span>
+<span class="sd">        meets the hypothesis, the statistic is ``inf``.  For a single tested</span>
+<span class="sd">        slope, a value is added from weights that mix equal weights with the</span>
+<span class="sd">        pair of observations whose slope is the steepest of the needed sign.</span>
+<span class="sd">        With ``stochastic_exog=False`` and the constant column first, the</span>
+<span class="sd">        restrictions on the moments of the regressors make the equations</span>
+<span class="sd">        linear in the weights and the constant, and a linear program finds</span>
+<span class="sd">        a value, or shows that the statistic is ``inf``.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           The search started from the least squares estimates only, and a</span>
+<span class="sd">           hypothesis that weights meet, such as a slope between the</span>
+<span class="sd">           smallest and the largest slope between pairs of observations,</span>
+<span class="sd">           could give a large statistic with a warning that the Newton</span>
+<span class="sd">           iteration did not converge.</span>
+
 <span class="sd">        The optimization over the nuisance parameters is run in units of</span>
 <span class="sd">        their least squares standard errors, so that the statistic does not</span>
 <span class="sd">        depend on the units of the data.</span>
@@ -5865,24 +5891,63 @@
             <span class="k">def</span><span class="w"> </span><span class="nf">objective</span><span class="p">(</span><span class="n">scaled</span><span class="p">):</span>
                 <span class="k">return</span> <span class="n">opt_fun_inst</span><span class="o">.</span><span class="n">_opt_nuis_regress</span><span class="p">(</span><span class="n">units</span> <span class="o">*</span> <span class="n">scaled</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">)</span>
 
-            <span class="k">if</span> <span class="n">method</span> <span class="o">==</span> <span class="s2">"nm"</span><span class="p">:</span>
-                <span class="n">opt</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">fmin</span><span class="p">(</span>
-                    <span class="n">objective</span><span class="p">,</span>
-                    <span class="n">x0</span><span class="p">,</span>
-                    <span class="n">maxfun</span><span class="o">=</span><span class="mi">10000</span><span class="p">,</span>
-                    <span class="n">maxiter</span><span class="o">=</span><span class="mi">10000</span><span class="p">,</span>
-                    <span class="n">full_output</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
-                    <span class="n">disp</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
+            <span class="k">def</span><span class="w"> </span><span class="nf">search</span><span class="p">(</span><span class="n">start</span><span class="p">):</span>
+                <span class="k">if</span> <span class="n">method</span> <span class="o">==</span> <span class="s2">"nm"</span><span class="p">:</span>
+                    <span class="n">opt</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">fmin</span><span class="p">(</span>
+                        <span class="n">objective</span><span class="p">,</span>
+                        <span class="n">start</span><span class="p">,</span>
+                        <span class="n">maxfun</span><span class="o">=</span><span class="mi">10000</span><span class="p">,</span>
+                        <span class="n">maxiter</span><span class="o">=</span><span class="mi">10000</span><span class="p">,</span>
+                        <span class="n">full_output</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
+                        <span class="n">disp</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
+                    <span class="p">)</span>
+                <span class="k">else</span><span class="p">:</span>
+                    <span class="n">opt</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">fmin_powell</span><span class="p">(</span>
+                        <span class="n">objective</span><span class="p">,</span> <span class="n">start</span><span class="p">,</span> <span class="n">full_output</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">disp</span><span class="o">=</span><span class="mi">0</span>
+                    <span class="p">)</span>
+                <span class="c1"># whether the Newton iteration converges at the minimum</span>
+                <span class="n">objective</span><span class="p">(</span><span class="n">opt</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+                <span class="k">return</span> <span class="n">opt</span><span class="p">,</span> <span class="n">opt_fun_inst</span><span class="o">.</span><span class="n">_converged</span>
+
+            <span class="n">objective</span><span class="p">(</span><span class="n">x0</span><span class="p">)</span>
+            <span class="n">start_converged</span> <span class="o">=</span> <span class="n">opt_fun_inst</span><span class="o">.</span><span class="n">_converged</span>
+            <span class="n">opt</span><span class="p">,</span> <span class="n">converged</span> <span class="o">=</span> <span class="n">search</span><span class="p">(</span><span class="n">x0</span><span class="p">)</span>
+            <span class="n">impossible</span> <span class="o">=</span> <span class="kc">False</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">start_converged</span><span class="p">:</span>
+                <span class="c1"># No weights meet the hypothesis at the least squares</span>
+                <span class="c1"># estimates.  The search also starts from the best of the</span>
+                <span class="c1"># values of the constant at which some weights do, if this</span>
+                <span class="c1"># finds any, and the smaller minimum at which the Newton</span>
+                <span class="c1"># iteration converges is kept.</span>
+                <span class="n">values</span><span class="p">,</span> <span class="n">impossible</span> <span class="o">=</span> <span class="n">_subset_starts</span><span class="p">(</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span>
+                    <span class="n">param_nums</span><span class="p">,</span>
+                    <span class="n">b0_vals</span><span class="p">,</span>
+                    <span class="n">stochastic_exog</span><span class="p">,</span>
                 <span class="p">)</span>
-            <span class="k">else</span><span class="p">:</span>
-                <span class="n">opt</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">fmin_powell</span><span class="p">(</span><span class="n">objective</span><span class="p">,</span> <span class="n">x0</span><span class="p">,</span> <span class="n">full_output</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">disp</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+                <span class="n">best</span> <span class="o">=</span> <span class="kc">None</span>
+                <span class="k">for</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">values</span><span class="p">:</span>
+                    <span class="n">value</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="n">value</span> <span class="o">/</span> <span class="n">units</span><span class="p">)</span>
+                    <span class="n">llr_value</span> <span class="o">=</span> <span class="n">objective</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+                    <span class="k">if</span> <span class="n">opt_fun_inst</span><span class="o">.</span><span class="n">_converged</span> <span class="ow">and</span> <span class="p">(</span>
+                        <span class="n">best</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">llr_value</span> <span class="o">&lt;</span> <span class="n">best</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+                    <span class="p">):</span>
+                        <span class="n">best</span> <span class="o">=</span> <span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">llr_value</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">best</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="n">other</span><span class="p">,</span> <span class="n">other_converged</span> <span class="o">=</span> <span class="n">search</span><span class="p">(</span><span class="n">best</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+                    <span class="k">if</span> <span class="p">(</span><span class="n">other_converged</span><span class="p">,</span> <span class="o">-</span><span class="n">other</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span> <span class="o">&gt;</span> <span class="p">(</span><span class="n">converged</span><span class="p">,</span> <span class="o">-</span><span class="n">opt</span><span class="p">[</span><span class="mi">1</span><span class="p">]):</span>
+                        <span class="n">opt</span> <span class="o">=</span> <span class="n">other</span>
             <span class="c1"># the minimum and the warning flag, the last of the full output</span>
             <span class="n">llr</span><span class="p">,</span> <span class="n">warnflag</span> <span class="o">=</span> <span class="n">opt</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">opt</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
             <span class="c1"># the weights and the parameters at the minimum, not at the last</span>
             <span class="c1"># point that was tried</span>
             <span class="n">objective</span><span class="p">(</span><span class="n">opt</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
-            <span class="k">if</span> <span class="ow">not</span> <span class="n">opt_fun_inst</span><span class="o">.</span><span class="n">_converged</span> <span class="ow">and</span> <span class="n">_subset_impossible</span><span class="p">(</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span> <span class="n">param_nums</span><span class="p">,</span> <span class="n">b0_vals</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">opt_fun_inst</span><span class="o">.</span><span class="n">_converged</span> <span class="ow">and</span> <span class="p">(</span>
+                <span class="n">impossible</span>
+                <span class="ow">or</span> <span class="n">_subset_impossible</span><span class="p">(</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span> <span class="n">param_nums</span><span class="p">,</span> <span class="n">b0_vals</span>
+                <span class="p">)</span>
             <span class="p">):</span>
                 <span class="c1"># the Newton iteration fails for every value of the constant</span>
                 <span class="n">llr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>

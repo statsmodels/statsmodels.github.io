@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.emplike.descriptive &#8212; statsmodels 0.16.0 (+7446)</title>
+    <title>statsmodels.emplike.descriptive &#8212; statsmodels 0.16.0 (+7462)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+7446)" />
+  <meta name="docsearch:version" content="0.16.0 (+7462)" />
     <meta name="docbuild:last-update" content="Dec 22, 2026"/>
   
     
@@ -583,7 +583,7 @@
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">optimize</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">scipy.stats</span><span class="w"> </span><span class="kn">import</span> <span class="n">chi2</span><span class="p">,</span> <span class="n">kurtosis</span><span class="p">,</span> <span class="n">skew</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">scipy.stats</span><span class="w"> </span><span class="kn">import</span> <span class="n">chi2</span><span class="p">,</span> <span class="n">kurtosis</span><span class="p">,</span> <span class="n">norm</span><span class="p">,</span> <span class="n">skew</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.graphics</span><span class="w"> </span><span class="kn">import</span> <span class="n">utils</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.sm_exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">ConvergenceWarning</span>
@@ -822,6 +822,49 @@
     <span class="k">return</span> <span class="n">b0_vals</span><span class="p">,</span> <span class="n">param_nums</span>
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_hull_margin</span><span class="p">(</span><span class="n">est_vect</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    The largest smallest weight, times nobs, of weights that average to 0</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    est_vect : ndarray</span>
+<span class="sd">        The estimating equations, one row for each observation.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    float</span>
+<span class="sd">        The largest ``s`` such that weights ``u / nobs`` with ``u &gt;= s`` and</span>
+<span class="sd">        ``mean(u) = 1`` give a weighted mean of the rows of 0.  It is at most</span>
+<span class="sd">        1, positive if 0 is in the relative interior of the convex hull of</span>
+<span class="sd">        the rows, and 0 or negative otherwise.  It is -inf if no weights,</span>
+<span class="sd">        negative or not, give a mean of 0.</span>
+
+<span class="sd">    Notes</span>
+<span class="sd">    -----</span>
+<span class="sd">    A linear program finds ``s``, with ``u = v + s`` and ``v &gt;= 0``, subject</span>
+<span class="sd">    to ``mean(u) = 1`` and ``est_vect.T @ u = 0``.  Each column is scaled by</span>
+<span class="sd">    its largest absolute value, so that ``s`` does not depend on the units</span>
+<span class="sd">    of the data.</span>
+<span class="sd">    """</span>
+    <span class="n">nobs</span><span class="p">,</span> <span class="n">k</span> <span class="o">=</span> <span class="n">est_vect</span><span class="o">.</span><span class="n">shape</span>
+    <span class="n">scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">est_vect</span><span class="p">),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+    <span class="n">scale</span><span class="p">[</span><span class="n">scale</span> <span class="o">==</span> <span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="mf">1.0</span>
+    <span class="n">scaled</span> <span class="o">=</span> <span class="n">est_vect</span> <span class="o">/</span> <span class="n">scale</span>
+    <span class="n">a_eq</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">((</span><span class="n">k</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">nobs</span> <span class="o">+</span> <span class="mi">1</span><span class="p">))</span>
+    <span class="n">a_eq</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="p">:</span><span class="n">nobs</span><span class="p">]</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">nobs</span>
+    <span class="n">a_eq</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="n">nobs</span><span class="p">]</span> <span class="o">=</span> <span class="mf">1.0</span>
+    <span class="n">a_eq</span><span class="p">[</span><span class="mi">1</span><span class="p">:,</span> <span class="p">:</span><span class="n">nobs</span><span class="p">]</span> <span class="o">=</span> <span class="n">scaled</span><span class="o">.</span><span class="n">T</span>
+    <span class="n">a_eq</span><span class="p">[</span><span class="mi">1</span><span class="p">:,</span> <span class="n">nobs</span><span class="p">]</span> <span class="o">=</span> <span class="n">scaled</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+    <span class="n">b_eq</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">k</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="n">b_eq</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="mf">1.0</span>
+    <span class="n">cost</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">nobs</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="n">cost</span><span class="p">[</span><span class="n">nobs</span><span class="p">]</span> <span class="o">=</span> <span class="o">-</span><span class="mf">1.0</span>
+    <span class="n">bounds</span> <span class="o">=</span> <span class="p">[(</span><span class="mi">0</span><span class="p">,</span> <span class="kc">None</span><span class="p">)]</span> <span class="o">*</span> <span class="n">nobs</span> <span class="o">+</span> <span class="p">[(</span><span class="kc">None</span><span class="p">,</span> <span class="mi">1</span><span class="p">)]</span>
+    <span class="n">res</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">linprog</span><span class="p">(</span><span class="n">cost</span><span class="p">,</span> <span class="n">A_eq</span><span class="o">=</span><span class="n">a_eq</span><span class="p">,</span> <span class="n">b_eq</span><span class="o">=</span><span class="n">b_eq</span><span class="p">,</span> <span class="n">bounds</span><span class="o">=</span><span class="n">bounds</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"highs"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="o">-</span><span class="n">res</span><span class="o">.</span><span class="n">fun</span> <span class="k">if</span> <span class="n">res</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="mi">0</span> <span class="k">else</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">inf</span>
+
+
 <span class="k">def</span><span class="w"> </span><span class="nf">_inside_hull</span><span class="p">(</span><span class="n">est_vect</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    Check whether 0 is strictly inside the convex hull of the rows of est_vect</span>
@@ -840,30 +883,37 @@
 <span class="sd">    -----</span>
 <span class="sd">    A point is in the relative interior of the convex hull of finitely many</span>
 <span class="sd">    points if, and only if, it is a convex combination of them with every</span>
-<span class="sd">    weight positive.  A linear program finds the largest lower bound ``s`` of</span>
-<span class="sd">    the weights times the number of observations, ``u = v + s`` with</span>
-<span class="sd">    ``v &gt;= 0``, subject to ``mean(u) = 1`` and ``est_vect.T @ u = 0``.  It is</span>
-<span class="sd">    infeasible if 0 is outside the hull and has ``s = 0`` if 0 is on its</span>
-<span class="sd">    boundary.  Each column is scaled by its largest absolute value, so that</span>
-<span class="sd">    ``s``, which is between 0 and 1, does not depend on the units of the data.</span>
+<span class="sd">    weight positive, so that the margin of ``_hull_margin`` is positive.</span>
 <span class="sd">    """</span>
-    <span class="n">nobs</span><span class="p">,</span> <span class="n">k</span> <span class="o">=</span> <span class="n">est_vect</span><span class="o">.</span><span class="n">shape</span>
-    <span class="n">scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">est_vect</span><span class="p">),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
-    <span class="n">scale</span><span class="p">[</span><span class="n">scale</span> <span class="o">==</span> <span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="mf">1.0</span>
-    <span class="n">scaled</span> <span class="o">=</span> <span class="n">est_vect</span> <span class="o">/</span> <span class="n">scale</span>
-    <span class="n">a_eq</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">((</span><span class="n">k</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">nobs</span> <span class="o">+</span> <span class="mi">1</span><span class="p">))</span>
-    <span class="n">a_eq</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="p">:</span><span class="n">nobs</span><span class="p">]</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">nobs</span>
-    <span class="n">a_eq</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="n">nobs</span><span class="p">]</span> <span class="o">=</span> <span class="mf">1.0</span>
-    <span class="n">a_eq</span><span class="p">[</span><span class="mi">1</span><span class="p">:,</span> <span class="p">:</span><span class="n">nobs</span><span class="p">]</span> <span class="o">=</span> <span class="n">scaled</span><span class="o">.</span><span class="n">T</span>
-    <span class="n">a_eq</span><span class="p">[</span><span class="mi">1</span><span class="p">:,</span> <span class="n">nobs</span><span class="p">]</span> <span class="o">=</span> <span class="n">scaled</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-    <span class="n">b_eq</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">k</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
-    <span class="n">b_eq</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="mf">1.0</span>
-    <span class="n">cost</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">nobs</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
-    <span class="n">cost</span><span class="p">[</span><span class="n">nobs</span><span class="p">]</span> <span class="o">=</span> <span class="o">-</span><span class="mf">1.0</span>
-    <span class="n">bounds</span> <span class="o">=</span> <span class="p">[(</span><span class="mi">0</span><span class="p">,</span> <span class="kc">None</span><span class="p">)]</span> <span class="o">*</span> <span class="n">nobs</span> <span class="o">+</span> <span class="p">[(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)]</span>
-    <span class="n">res</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">linprog</span><span class="p">(</span><span class="n">cost</span><span class="p">,</span> <span class="n">A_eq</span><span class="o">=</span><span class="n">a_eq</span><span class="p">,</span> <span class="n">b_eq</span><span class="o">=</span><span class="n">b_eq</span><span class="p">,</span> <span class="n">bounds</span><span class="o">=</span><span class="n">bounds</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"highs"</span><span class="p">)</span>
     <span class="c1"># a margin below the precision of the solution counts as the boundary</span>
-    <span class="k">return</span> <span class="n">res</span><span class="o">.</span><span class="n">status</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">and</span> <span class="o">-</span><span class="n">res</span><span class="o">.</span><span class="n">fun</span> <span class="o">&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">_hull_margin</span><span class="p">(</span><span class="n">est_vect</span><span class="p">)</span> <span class="o">&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_line_sign</span><span class="p">(</span><span class="n">endog</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    The sign of the slope of points on a line</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    endog : ndarray</span>
+<span class="sd">        The data, with two columns that are not constant.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    float</span>
+<span class="sd">        1.0 or -1.0 if the points are on a line, the sign of its slope, and</span>
+<span class="sd">        nan if they are not.  Every weighting of points on a line has the</span>
+<span class="sd">        correlation of that sign.</span>
+
+<span class="sd">    Notes</span>
+<span class="sd">    -----</span>
+<span class="sd">    The points are on a line if the standardized data have a rank of 1,</span>
+<span class="sd">    which does not depend on the units.</span>
+<span class="sd">    """</span>
+    <span class="n">std</span> <span class="o">=</span> <span class="p">(</span><span class="n">endog</span> <span class="o">-</span> <span class="n">endog</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span> <span class="o">/</span> <span class="n">endog</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">matrix_rank</span><span class="p">(</span><span class="n">std</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sign</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">std</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">*</span> <span class="n">std</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">])))</span>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_concordance</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">):</span>
@@ -971,6 +1021,164 @@
         <span class="k">return</span> <span class="kc">None</span>
     <span class="n">share</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="n">corr_diff</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="n">largest</span><span class="p">,</span> <span class="n">xtol</span><span class="o">=</span><span class="mf">1e-300</span><span class="p">)</span>
     <span class="n">w</span> <span class="o">=</span> <span class="n">weights</span><span class="p">(</span><span class="n">share</span><span class="p">)</span>
+    <span class="n">mean</span> <span class="o">=</span> <span class="n">w</span> <span class="o">@</span> <span class="n">endog</span>
+    <span class="n">var</span> <span class="o">=</span> <span class="n">w</span> <span class="o">@</span> <span class="p">(</span><span class="n">endog</span> <span class="o">-</span> <span class="n">mean</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">mean</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">var</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">mean</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">var</span><span class="p">[</span><span class="mi">1</span><span class="p">]])</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_three_point_probs</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">skew0</span><span class="p">,</span> <span class="n">kurt0</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Every set of positive probabilities on three values with given moments</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    values : ndarray</span>
+<span class="sd">        Three distinct values.</span>
+<span class="sd">    skew0 : float</span>
+<span class="sd">        The skewness.</span>
+<span class="sd">    kurt0 : float</span>
+<span class="sd">        The excess kurtosis.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    list of ndarray</span>
+<span class="sd">        The probabilities of the values, one array for each solution, or</span>
+<span class="sd">        None if the equations below degenerate.</span>
+
+<span class="sd">    Notes</span>
+<span class="sd">    -----</span>
+<span class="sd">    Standardized by the mean ``m`` and the standard deviation ``s`` of the</span>
+<span class="sd">    probabilities, the values are the roots ``x`` of the cubic</span>
+<span class="sd">    ``x**3 - e1 * x**2 + e2 * x - e3``, whose expectations times 1 and times</span>
+<span class="sd">    ``x`` are 0.  With a mean of 0, a variance of 1 and the skewness and</span>
+<span class="sd">    kurtosis ``k = kurt0 + 3`` of the hypothesis, these are</span>
+<span class="sd">    ``e1 + e3 = skew0`` and ``k - e1 * skew0 + e2 = 0``.  Multiplied by</span>
+<span class="sd">    powers of ``s``, they are polynomials in ``m`` and ``s``, quadratic and</span>
+<span class="sd">    cubic in ``s``.  Eliminating ``s`` leaves a polynomial in ``m`` of</span>
+<span class="sd">    degree at most 6.  Its real roots, each with the ``s`` that solve the</span>
+<span class="sd">    quadratic, are refined by a root finder.  The probabilities follow from</span>
+<span class="sd">    the mean and the variance, and the solutions with positive probabilities</span>
+<span class="sd">    are returned.</span>
+<span class="sd">    """</span>
+    <span class="c1"># the values in units of their standard deviation, so that the</span>
+    <span class="c1"># polynomials are well scaled</span>
+    <span class="n">u</span> <span class="o">=</span> <span class="p">(</span><span class="n">values</span> <span class="o">-</span> <span class="n">values</span><span class="o">.</span><span class="n">mean</span><span class="p">())</span> <span class="o">/</span> <span class="n">values</span><span class="o">.</span><span class="n">std</span><span class="p">()</span>
+    <span class="n">poly</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">polynomial</span><span class="o">.</span><span class="n">polynomial</span>
+    <span class="n">kappa</span> <span class="o">=</span> <span class="n">kurt0</span> <span class="o">+</span> <span class="mf">3.0</span>
+    <span class="c1"># sums of the values less m, of their products in pairs, and their</span>
+    <span class="c1"># product, as polynomials in m</span>
+    <span class="n">s1</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">u</span><span class="o">.</span><span class="n">sum</span><span class="p">(),</span> <span class="o">-</span><span class="mf">3.0</span><span class="p">])</span>
+    <span class="n">e2</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">j</span> <span class="ow">in</span> <span class="n">itertools</span><span class="o">.</span><span class="n">combinations</span><span class="p">(</span><span class="nb">range</span><span class="p">(</span><span class="mi">3</span><span class="p">),</span> <span class="mi">2</span><span class="p">):</span>
+        <span class="n">e2</span> <span class="o">=</span> <span class="n">poly</span><span class="o">.</span><span class="n">polyadd</span><span class="p">(</span><span class="n">e2</span><span class="p">,</span> <span class="n">poly</span><span class="o">.</span><span class="n">polymul</span><span class="p">([</span><span class="n">u</span><span class="p">[</span><span class="n">i</span><span class="p">],</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">],</span> <span class="p">[</span><span class="n">u</span><span class="p">[</span><span class="n">j</span><span class="p">],</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">]))</span>
+    <span class="n">e3</span> <span class="o">=</span> <span class="n">poly</span><span class="o">.</span><span class="n">polymul</span><span class="p">(</span><span class="n">poly</span><span class="o">.</span><span class="n">polymul</span><span class="p">([</span><span class="n">u</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">],</span> <span class="p">[</span><span class="n">u</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">]),</span> <span class="p">[</span><span class="n">u</span><span class="p">[</span><span class="mi">2</span><span class="p">],</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">])</span>
+    <span class="c1"># s = num / den solves both equations</span>
+    <span class="n">num</span> <span class="o">=</span> <span class="n">poly</span><span class="o">.</span><span class="n">polysub</span><span class="p">(</span>
+        <span class="p">(</span><span class="n">kappa</span> <span class="o">-</span> <span class="n">skew0</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span> <span class="o">*</span> <span class="n">poly</span><span class="o">.</span><span class="n">polymul</span><span class="p">(</span><span class="n">s1</span><span class="p">,</span> <span class="n">e2</span><span class="p">),</span> <span class="n">kappa</span><span class="o">**</span><span class="mi">2</span> <span class="o">*</span> <span class="n">e3</span>
+    <span class="p">)</span>
+    <span class="n">den</span> <span class="o">=</span> <span class="n">skew0</span> <span class="o">*</span> <span class="n">poly</span><span class="o">.</span><span class="n">polyadd</span><span class="p">(</span>
+        <span class="p">(</span><span class="n">kappa</span> <span class="o">-</span> <span class="n">skew0</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span> <span class="o">*</span> <span class="n">poly</span><span class="o">.</span><span class="n">polymul</span><span class="p">(</span><span class="n">s1</span><span class="p">,</span> <span class="n">s1</span><span class="p">),</span> <span class="n">kappa</span> <span class="o">*</span> <span class="n">e2</span>
+    <span class="p">)</span>
+    <span class="n">resultant</span> <span class="o">=</span> <span class="n">poly</span><span class="o">.</span><span class="n">polyadd</span><span class="p">(</span>
+        <span class="n">poly</span><span class="o">.</span><span class="n">polysub</span><span class="p">(</span>
+            <span class="n">kappa</span> <span class="o">*</span> <span class="n">poly</span><span class="o">.</span><span class="n">polymul</span><span class="p">(</span><span class="n">num</span><span class="p">,</span> <span class="n">num</span><span class="p">),</span>
+            <span class="n">skew0</span> <span class="o">*</span> <span class="n">poly</span><span class="o">.</span><span class="n">polymul</span><span class="p">(</span><span class="n">s1</span><span class="p">,</span> <span class="n">poly</span><span class="o">.</span><span class="n">polymul</span><span class="p">(</span><span class="n">num</span><span class="p">,</span> <span class="n">den</span><span class="p">)),</span>
+        <span class="p">),</span>
+        <span class="n">poly</span><span class="o">.</span><span class="n">polymul</span><span class="p">(</span><span class="n">e2</span><span class="p">,</span> <span class="n">poly</span><span class="o">.</span><span class="n">polymul</span><span class="p">(</span><span class="n">den</span><span class="p">,</span> <span class="n">den</span><span class="p">)),</span>
+    <span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">resultant</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mf">1e-12</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">resultant</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()):</span>
+        <span class="k">return</span> <span class="kc">None</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">equations</span><span class="p">(</span><span class="n">point</span><span class="p">):</span>
+        <span class="n">x</span> <span class="o">=</span> <span class="p">(</span><span class="n">u</span> <span class="o">-</span> <span class="n">point</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span> <span class="o">/</span> <span class="n">point</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+        <span class="n">e1</span> <span class="o">=</span> <span class="n">x</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+        <span class="n">pairs</span> <span class="o">=</span> <span class="n">x</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">*</span> <span class="n">x</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="n">x</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">*</span> <span class="n">x</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span> <span class="o">+</span> <span class="n">x</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">*</span> <span class="n">x</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span>
+        <span class="k">return</span> <span class="p">[</span><span class="n">e1</span> <span class="o">+</span> <span class="n">x</span><span class="o">.</span><span class="n">prod</span><span class="p">()</span> <span class="o">-</span> <span class="n">skew0</span><span class="p">,</span> <span class="n">kappa</span> <span class="o">-</span> <span class="n">e1</span> <span class="o">*</span> <span class="n">skew0</span> <span class="o">+</span> <span class="n">pairs</span><span class="p">]</span>
+
+    <span class="c1"># Roots that are double, as for skew0 = 0, have imaginary parts of the</span>
+    <span class="c1"># order of the square root of the precision</span>
+    <span class="n">roots</span> <span class="o">=</span> <span class="n">poly</span><span class="o">.</span><span class="n">polyroots</span><span class="p">(</span><span class="n">resultant</span><span class="p">)</span>
+    <span class="n">roots</span> <span class="o">=</span> <span class="n">roots</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">roots</span><span class="o">.</span><span class="n">imag</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mf">1e-5</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">roots</span><span class="p">))]</span><span class="o">.</span><span class="n">real</span>
+    <span class="n">solutions</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="k">for</span> <span class="n">mean</span> <span class="ow">in</span> <span class="n">roots</span><span class="p">[(</span><span class="n">roots</span> <span class="o">&gt;</span> <span class="n">u</span><span class="o">.</span><span class="n">min</span><span class="p">())</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">roots</span> <span class="o">&lt;</span> <span class="n">u</span><span class="o">.</span><span class="n">max</span><span class="p">())]:</span>
+        <span class="c1"># k s**2 - skew0 * s1 s + e2 = 0</span>
+        <span class="n">b</span> <span class="o">=</span> <span class="o">-</span><span class="n">skew0</span> <span class="o">*</span> <span class="n">poly</span><span class="o">.</span><span class="n">polyval</span><span class="p">(</span><span class="n">mean</span><span class="p">,</span> <span class="n">s1</span><span class="p">)</span>
+        <span class="n">c</span> <span class="o">=</span> <span class="n">poly</span><span class="o">.</span><span class="n">polyval</span><span class="p">(</span><span class="n">mean</span><span class="p">,</span> <span class="n">e2</span><span class="p">)</span>
+        <span class="n">disc</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">b</span><span class="o">**</span><span class="mi">2</span> <span class="o">-</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">kappa</span> <span class="o">*</span> <span class="n">c</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">)</span>
+        <span class="n">root</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">disc</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">std</span> <span class="ow">in</span> <span class="p">((</span><span class="o">-</span><span class="n">b</span> <span class="o">+</span> <span class="n">root</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">kappa</span><span class="p">),</span> <span class="p">(</span><span class="o">-</span><span class="n">b</span> <span class="o">-</span> <span class="n">root</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">kappa</span><span class="p">)):</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">std</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="k">continue</span>
+            <span class="n">res</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">root</span><span class="p">(</span><span class="n">equations</span><span class="p">,</span> <span class="p">[</span><span class="n">mean</span><span class="p">,</span> <span class="n">std</span><span class="p">],</span> <span class="n">method</span><span class="o">=</span><span class="s2">"hybr"</span><span class="p">)</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">success</span> <span class="ow">and</span> <span class="n">res</span><span class="o">.</span><span class="n">x</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">):</span>
+                <span class="k">continue</span>
+            <span class="n">x</span> <span class="o">=</span> <span class="p">(</span><span class="n">u</span> <span class="o">-</span> <span class="n">res</span><span class="o">.</span><span class="n">x</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span> <span class="o">/</span> <span class="n">res</span><span class="o">.</span><span class="n">x</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+            <span class="c1"># the probabilities with a mean of 0 and a variance of 1</span>
+            <span class="n">probs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">vstack</span><span class="p">([</span><span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">3</span><span class="p">),</span> <span class="n">x</span><span class="p">,</span> <span class="n">x</span><span class="o">**</span><span class="mi">2</span><span class="p">]),</span> <span class="p">[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">])</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">probs</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">):</span>
+                <span class="k">continue</span>
+            <span class="n">moments</span> <span class="o">=</span> <span class="p">[</span><span class="n">probs</span> <span class="o">@</span> <span class="n">x</span><span class="o">**</span><span class="mi">3</span> <span class="o">-</span> <span class="n">skew0</span><span class="p">,</span> <span class="p">(</span><span class="n">probs</span> <span class="o">@</span> <span class="n">x</span><span class="o">**</span><span class="mi">4</span> <span class="o">-</span> <span class="n">kappa</span><span class="p">)</span> <span class="o">/</span> <span class="n">kappa</span><span class="p">]</span>
+            <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">moments</span><span class="p">))</span> <span class="o">&gt;</span> <span class="mf">1e-10</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="nb">abs</span><span class="p">(</span><span class="n">skew0</span><span class="p">)):</span>
+                <span class="k">continue</span>
+            <span class="k">if</span> <span class="nb">all</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">probs</span> <span class="o">-</span> <span class="n">other</span><span class="p">))</span> <span class="o">&gt;</span> <span class="mf">1e-10</span> <span class="k">for</span> <span class="n">other</span> <span class="ow">in</span> <span class="n">solutions</span><span class="p">):</span>
+                <span class="n">solutions</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">probs</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">solutions</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_corr_tilt_start</span><span class="p">(</span><span class="n">endog</span><span class="p">,</span> <span class="n">corr0</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Means and variances of exponentially tilted weights with a correlation</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    endog : ndarray</span>
+<span class="sd">        The data, with two columns that are not constant.</span>
+<span class="sd">    corr0 : float</span>
+<span class="sd">        The correlation.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    ndarray or None</span>
+<span class="sd">        The means and the variances, in the order of the nuisance parameters</span>
+<span class="sd">        of ``test_corr``, or None if this construction finds no such weights.</span>
+
+<span class="sd">    Notes</span>
+<span class="sd">    -----</span>
+<span class="sd">    The weights are proportional to ``exp(t * z[:, 0] * z[:, 1])``, where</span>
+<span class="sd">    ``z`` are the standardized data, so that ``t = 0`` gives equal weights</span>
+<span class="sd">    and a positive ``t`` weights the observations that add to the</span>
+<span class="sd">    covariance more.  A root finder chooses ``t``, after the correlation</span>
+<span class="sd">    has been found on both sides of `corr0` at ``t = 0`` and at one of</span>
+<span class="sd">    ``+-2**k``, ``k = 0, ..., 10``.</span>
+<span class="sd">    """</span>
+    <span class="n">std</span> <span class="o">=</span> <span class="p">(</span><span class="n">endog</span> <span class="o">-</span> <span class="n">endog</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span> <span class="o">/</span> <span class="n">endog</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+    <span class="n">prod</span> <span class="o">=</span> <span class="n">std</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">*</span> <span class="n">std</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">]</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">weights</span><span class="p">(</span><span class="n">t</span><span class="p">):</span>
+        <span class="n">tilt</span> <span class="o">=</span> <span class="n">t</span> <span class="o">*</span> <span class="n">prod</span>
+        <span class="n">w</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">tilt</span> <span class="o">-</span> <span class="n">tilt</span><span class="o">.</span><span class="n">max</span><span class="p">())</span>
+        <span class="k">return</span> <span class="n">w</span> <span class="o">/</span> <span class="n">w</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">corr_diff</span><span class="p">(</span><span class="n">t</span><span class="p">):</span>
+        <span class="n">w</span> <span class="o">=</span> <span class="n">weights</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
+        <span class="n">dev</span> <span class="o">=</span> <span class="n">std</span> <span class="o">-</span> <span class="n">w</span> <span class="o">@</span> <span class="n">std</span>
+        <span class="n">cov</span> <span class="o">=</span> <span class="p">(</span><span class="n">w</span> <span class="o">*</span> <span class="n">dev</span><span class="o">.</span><span class="n">T</span><span class="p">)</span> <span class="o">@</span> <span class="n">dev</span>
+        <span class="k">return</span> <span class="n">cov</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">]</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">cov</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">*</span> <span class="n">cov</span><span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">])</span> <span class="o">-</span> <span class="n">corr0</span>
+
+    <span class="n">sign</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sign</span><span class="p">(</span><span class="o">-</span><span class="n">corr_diff</span><span class="p">(</span><span class="mf">0.0</span><span class="p">))</span>
+    <span class="k">if</span> <span class="n">sign</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">abs</span><span class="p">(</span><span class="n">corr0</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">11</span><span class="p">):</span>
+        <span class="n">bound</span> <span class="o">=</span> <span class="n">sign</span> <span class="o">*</span> <span class="mf">2.0</span><span class="o">**</span><span class="n">k</span>
+        <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+            <span class="n">diff</span> <span class="o">=</span> <span class="n">corr_diff</span><span class="p">(</span><span class="n">bound</span><span class="p">)</span>
+        <span class="c1"># weights that are too concentrated have a variance of 0</span>
+        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">diff</span><span class="p">)</span> <span class="ow">and</span> <span class="n">sign</span> <span class="o">*</span> <span class="n">diff</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">break</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="n">tilt</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="n">corr_diff</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="n">bound</span><span class="p">,</span> <span class="n">xtol</span><span class="o">=</span><span class="mf">1e-300</span><span class="p">)</span>
+    <span class="n">w</span> <span class="o">=</span> <span class="n">weights</span><span class="p">(</span><span class="n">tilt</span><span class="p">)</span>
     <span class="n">mean</span> <span class="o">=</span> <span class="n">w</span> <span class="o">@</span> <span class="n">endog</span>
     <span class="n">var</span> <span class="o">=</span> <span class="n">w</span> <span class="o">@</span> <span class="p">(</span><span class="n">endog</span> <span class="o">-</span> <span class="n">mean</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span>
     <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">mean</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">var</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">mean</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">var</span><span class="p">[</span><span class="mi">1</span><span class="p">]])</span>
@@ -1307,11 +1515,14 @@
 <span class="sd">        Scaling a column of `est_vect` scales the multiplier of that column</span>
 <span class="sd">        inversely and leaves the weights unchanged.  The iteration is run on</span>
 <span class="sd">        the columns divided by their root mean square, and it stops when no</span>
-<span class="sd">        element of the Newton step is larger than 1e-8, so that the weights</span>
-<span class="sd">        do not depend on the units of the data.  The step solves the Newton</span>
-<span class="sd">        equations by least squares, so that a column of zeros, whose</span>
-<span class="sd">        restriction holds for all weights, and repeated columns need no</span>
-<span class="sd">        ridge on the Hessian.</span>
+<span class="sd">        element of the Newton step is larger than 1e-8, or when the step</span>
+<span class="sd">        changes no weight by more than a relative 1e-8, so that the weights</span>
+<span class="sd">        do not depend on the units of the data.  The second applies when</span>
+<span class="sd">        some weights are so small that the multiplier is too large for an</span>
+<span class="sd">        absolute step of 1e-8, and it requires positive weights that sum to</span>
+<span class="sd">        1.  The step solves the Newton equations by least squares, so that a</span>
+<span class="sd">        column of zeros, whose restriction holds for all weights, and</span>
+<span class="sd">        repeated columns need no ridge on the Hessian.</span>
 
 <span class="sd">        The multiplier maximizes the sum of the weighted pseudo-logarithms</span>
 <span class="sd">        of ``sum(weights) + est_vect @ eta``, a concave function.  If 50</span>
@@ -1354,14 +1565,24 @@
                     <span class="c1"># every weighted sum of the rows has a positive product</span>
                     <span class="c1"># with eta, so that no weights solve the equations</span>
                     <span class="k">return</span> <span class="n">eta</span><span class="p">,</span> <span class="kc">False</span>
+                <span class="n">denom</span> <span class="o">=</span> <span class="n">total</span> <span class="o">+</span> <span class="n">est_vect</span> <span class="o">@</span> <span class="n">eta</span>
                 <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">step</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mf">1e-8</span><span class="p">):</span>
                     <span class="c1"># The weights sum to 1 at the solution. When no weights</span>
                     <span class="c1"># solve the equations the multiplier grows without bound,</span>
                     <span class="c1"># until least squares drops the direction in which it</span>
                     <span class="c1"># grows and the step is small with weights that sum to</span>
                     <span class="c1"># much less than 1.</span>
-                    <span class="n">wsum</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">weights</span> <span class="o">/</span> <span class="p">(</span><span class="n">total</span> <span class="o">+</span> <span class="n">est_vect</span> <span class="o">@</span> <span class="n">eta</span><span class="p">))</span>
+                    <span class="n">wsum</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">weights</span> <span class="o">/</span> <span class="n">denom</span><span class="p">)</span>
                     <span class="k">return</span> <span class="n">eta</span><span class="p">,</span> <span class="nb">abs</span><span class="p">(</span><span class="n">wsum</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mf">1e-8</span>
+                <span class="k">if</span> <span class="p">(</span>
+                    <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">denom</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
+                    <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">est_vect</span> <span class="o">@</span> <span class="n">step</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mf">1e-8</span> <span class="o">*</span> <span class="n">denom</span><span class="p">)</span>
+                    <span class="ow">and</span> <span class="nb">abs</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">weights</span> <span class="o">/</span> <span class="n">denom</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mf">1e-8</span>
+                <span class="p">):</span>
+                    <span class="c1"># no weight changes by more than 1e-8 relative, and they</span>
+                    <span class="c1"># sum to 1, with a multiplier too large for an absolute</span>
+                    <span class="c1"># step of 1e-8</span>
+                    <span class="k">return</span> <span class="n">eta</span><span class="p">,</span> <span class="kc">True</span>
             <span class="k">return</span> <span class="n">eta</span><span class="p">,</span> <span class="kc">False</span>
 
         <span class="n">eta</span><span class="p">,</span> <span class="n">converged</span> <span class="o">=</span> <span class="n">iterate</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="mi">50</span><span class="p">,</span> <span class="kc">False</span><span class="p">)</span>
@@ -1670,25 +1891,50 @@
 <span class="sd">        -------</span>
 <span class="sd">        llr : float</span>
 <span class="sd">            The log-likelihood of the correlation coefficient holding nuisance</span>
-<span class="sd">            parameters constant.  It is inf if a variance is negative, which</span>
-<span class="sd">            no weights give, so that the search rejects such values.</span>
+<span class="sd">            parameters constant.  It is inf if a variance is not positive,</span>
+<span class="sd">            which no weights give unless a column is constant, or if the</span>
+<span class="sd">            Newton iteration returns negative weights, so that the search</span>
+<span class="sd">            rejects such values.</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        With ``u`` and ``v`` the data standardized with the nuisance means</span>
+<span class="sd">        and variances, ``s`` the sign of `corr0` (1 for 0) and</span>
+<span class="sd">        ``d = v - s * u``, the estimating equations are ``u``, ``d``,</span>
+<span class="sd">        ``u**2 - 1``, ``d * (d + 2 * s * u)``, which is ``v**2 - u**2``, and</span>
+<span class="sd">        ``d**2 - 2 * (1 - s * corr0)``, which is</span>
+<span class="sd">        ``u**2 + v**2 - 2 - 2 * s * (u * v - corr0)``.  They are invertible</span>
+<span class="sd">        linear combinations of those of the two means, the two variances and</span>
+<span class="sd">        the correlation, so that the same weights meet them.  For data near</span>
+<span class="sd">        a line ``s * u * v``, ``u**2`` and ``v**2`` are nearly equal, so</span>
+<span class="sd">        that the equations of the variances and the correlation are nearly</span>
+<span class="sd">        linearly dependent and their differences lose precision, while</span>
+<span class="sd">        ``d`` and ``d**2`` keep the distance from the line.</span>
 <span class="sd">        """</span>
-        <span class="k">if</span> <span class="n">nuis_params</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">nuis_params</span><span class="p">[</span><span class="mi">3</span><span class="p">]</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">nuis_params</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">nuis_params</span><span class="p">[</span><span class="mi">3</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
             <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
-        <span class="n">mu1_data</span><span class="p">,</span> <span class="n">mu2_data</span> <span class="o">=</span> <span class="p">(</span><span class="n">endog</span> <span class="o">-</span> <span class="n">nuis_params</span><span class="p">[::</span><span class="mi">2</span><span class="p">])</span><span class="o">.</span><span class="n">T</span>
-        <span class="n">sig1_data</span> <span class="o">=</span> <span class="n">mu1_data</span><span class="o">**</span><span class="mi">2</span> <span class="o">-</span> <span class="n">nuis_params</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
-        <span class="n">sig2_data</span> <span class="o">=</span> <span class="n">mu2_data</span><span class="o">**</span><span class="mi">2</span> <span class="o">-</span> <span class="n">nuis_params</span><span class="p">[</span><span class="mi">3</span><span class="p">]</span>
-        <span class="n">correl_data</span> <span class="o">=</span> <span class="p">(</span><span class="n">mu1_data</span> <span class="o">*</span> <span class="n">mu2_data</span><span class="p">)</span> <span class="o">-</span> <span class="n">corr0</span> <span class="o">*</span> <span class="p">(</span>
-            <span class="n">nuis_params</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">*</span> <span class="n">nuis_params</span><span class="p">[</span><span class="mi">3</span><span class="p">]</span>
-        <span class="p">)</span> <span class="o">**</span> <span class="mf">0.5</span>
+        <span class="n">std_data</span> <span class="o">=</span> <span class="p">(</span><span class="n">endog</span> <span class="o">-</span> <span class="n">nuis_params</span><span class="p">[::</span><span class="mi">2</span><span class="p">])</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">nuis_params</span><span class="p">[</span><span class="mi">1</span><span class="p">::</span><span class="mi">2</span><span class="p">])</span>
+        <span class="n">u_data</span> <span class="o">=</span> <span class="n">std_data</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]</span>
+        <span class="n">sign</span> <span class="o">=</span> <span class="o">-</span><span class="mf">1.0</span> <span class="k">if</span> <span class="n">corr0</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="k">else</span> <span class="mf">1.0</span>
+        <span class="n">diff</span> <span class="o">=</span> <span class="n">std_data</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">sign</span> <span class="o">*</span> <span class="n">u_data</span>
         <span class="n">est_vect</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">column_stack</span><span class="p">(</span>
-            <span class="p">(</span><span class="n">mu1_data</span><span class="p">,</span> <span class="n">sig1_data</span><span class="p">,</span> <span class="n">mu2_data</span><span class="p">,</span> <span class="n">sig2_data</span><span class="p">,</span> <span class="n">correl_data</span><span class="p">)</span>
+            <span class="p">(</span>
+                <span class="n">u_data</span><span class="p">,</span>
+                <span class="n">diff</span><span class="p">,</span>
+                <span class="n">u_data</span><span class="o">**</span><span class="mi">2</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span>
+                <span class="n">diff</span> <span class="o">*</span> <span class="p">(</span><span class="n">diff</span> <span class="o">+</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">sign</span> <span class="o">*</span> <span class="n">u_data</span><span class="p">),</span>
+                <span class="n">diff</span><span class="o">**</span><span class="mi">2</span> <span class="o">-</span> <span class="mi">2</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">sign</span> <span class="o">*</span> <span class="n">corr0</span><span class="p">),</span>
+            <span class="p">)</span>
         <span class="p">)</span>
         <span class="n">eta_star</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_modif_newton</span><span class="p">(</span>
             <span class="n">x0</span><span class="p">,</span> <span class="n">est_vect</span><span class="p">,</span> <span class="n">weights0</span><span class="p">,</span> <span class="n">return_converged</span><span class="o">=</span><span class="kc">True</span>
         <span class="p">)</span>
         <span class="n">denom</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">est_vect</span><span class="p">,</span> <span class="n">eta_star</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">new_weights</span> <span class="o">=</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">nobs</span> <span class="o">*</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">denom</span>
+        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">denom</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">):</span>
+            <span class="c1"># The Newton iteration did not converge, and some weights are</span>
+            <span class="c1"># negative, which have no likelihood</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
         <span class="n">llr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">nobs</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">new_weights</span><span class="p">))</span>
         <span class="k">return</span> <span class="o">-</span><span class="mi">2</span> <span class="o">*</span> <span class="n">llr</span>
 
@@ -2473,6 +2719,8 @@
             <span class="k">return</span> <span class="n">EmpLikeTestResult</span><span class="p">(</span><span class="n">llr</span><span class="p">,</span> <span class="n">p_val</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">new_weights</span><span class="o">.</span><span class="n">T</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">llr</span><span class="p">,</span> <span class="n">p_val</span>
 
+<div class="viewcode-block" id="DescStatUV.test_joint_skew_kurt">
+<a class="viewcode-back" href="../../../generated/statsmodels.emplike.descriptive.DescStatUV.test_joint_skew_kurt.html#statsmodels.emplike.descriptive.DescStatUV.test_joint_skew_kurt">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="nf">test_joint_skew_kurt</span><span class="p">(</span>
         <span class="bp">self</span><span class="p">,</span> <span class="n">skew0</span><span class="p">,</span> <span class="n">kurt0</span><span class="p">,</span> <span class="n">return_weights</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">result_object</span><span class="o">=</span><span class="kc">None</span>
     <span class="p">):</span>
@@ -2556,8 +2804,6 @@
 <span class="sd">           the iteration limit of the Newton iteration for the Lagrange</span>
 <span class="sd">           multiplier, or nan.</span>
 
-<span class="sd">        Notes</span>
-<span class="sd">        -----</span>
 <span class="sd">        If no weights meet the hypothesis with the sample mean and variance,</span>
 <span class="sd">        the search over the mean and the variance also starts from those of</span>
 <span class="sd">        weights that do, and the smaller of the two minima is used.</span>
@@ -2565,32 +2811,65 @@
 <span class="sd">        .. versionchanged:: 0.16.0</span>
 
 <span class="sd">           Only the sample mean and variance were used as a start.</span>
+
+<span class="sd">        For data with three distinct values, the weights that meet the</span>
+<span class="sd">        hypothesis are isolated points, at which the estimating equations</span>
+<span class="sd">        have only two independent directions, so that the search over the</span>
+<span class="sd">        mean and the variance cannot reach them.  The weights are then</span>
+<span class="sd">        computed directly: the shares of the three values solve polynomial</span>
+<span class="sd">        equations, the weights of the observations of each value are equal,</span>
+<span class="sd">        and the solution with the largest empirical likelihood is used.  The</span>
+<span class="sd">        statistic is infinite if there is no solution with positive shares.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           The search stopped near a solution, with weights whose kurtosis</span>
+<span class="sd">           was off by about 1e-4, and without a warning, or warned that the</span>
+<span class="sd">           Newton iteration did not converge.</span>
 <span class="sd">        """</span>
         <span class="n">result_object</span> <span class="o">=</span> <span class="n">bool_like</span><span class="p">(</span><span class="n">result_object</span><span class="p">,</span> <span class="s2">"result_object"</span><span class="p">,</span> <span class="n">optional</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">skew0</span> <span class="o">=</span> <span class="n">skew0</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">kurt0</span> <span class="o">=</span> <span class="n">kurt0</span>
-        <span class="n">res</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_powell_mean_var</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_opt_skew_kurt</span><span class="p">,</span> <span class="n">skew0</span><span class="p">,</span> <span class="n">kurt0</span><span class="p">)</span>
-        <span class="c1"># the minimum and the warning flag, the last of the output</span>
-        <span class="n">llr</span> <span class="o">=</span> <span class="n">res</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
-        <span class="c1"># Pearson's inequality, which every weighting of data with two values</span>
-        <span class="c1"># meets with equality</span>
-        <span class="n">two_values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">)</span><span class="o">.</span><span class="n">size</span> <span class="o">==</span> <span class="mi">2</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span> <span class="ow">and</span> <span class="p">(</span>
-            <span class="n">kurt0</span> <span class="o">&lt;</span> <span class="n">skew0</span><span class="o">**</span><span class="mi">2</span> <span class="o">-</span> <span class="mi">2</span> <span class="ow">or</span> <span class="p">(</span><span class="n">two_values</span> <span class="ow">and</span> <span class="n">kurt0</span> <span class="o">&gt;</span> <span class="n">skew0</span><span class="o">**</span><span class="mi">2</span> <span class="o">-</span> <span class="mi">2</span><span class="p">)</span>
-        <span class="p">):</span>
-            <span class="c1"># the Newton iteration fails for every mean and variance</span>
-            <span class="n">llr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">new_weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">nobs</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+        <span class="n">values</span><span class="p">,</span> <span class="n">inverse</span><span class="p">,</span> <span class="n">counts</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">return_inverse</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">return_counts</span><span class="o">=</span><span class="kc">True</span>
+        <span class="p">)</span>
+        <span class="n">solutions</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">if</span> <span class="n">values</span><span class="o">.</span><span class="n">size</span> <span class="o">==</span> <span class="mi">3</span><span class="p">:</span>
+            <span class="n">solutions</span> <span class="o">=</span> <span class="n">_three_point_probs</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="n">skew0</span><span class="p">,</span> <span class="n">kurt0</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">solutions</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">solutions</span><span class="p">:</span>
+                <span class="c1"># the weights of the observations of a value are equal at the</span>
+                <span class="c1"># largest empirical likelihood with these shares</span>
+                <span class="n">shares</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">solutions</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="k">lambda</span> <span class="n">p</span><span class="p">:</span> <span class="n">counts</span> <span class="o">@</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">p</span> <span class="o">/</span> <span class="n">counts</span><span class="p">))</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">new_weights</span> <span class="o">=</span> <span class="p">(</span><span class="n">shares</span> <span class="o">/</span> <span class="n">counts</span><span class="p">)[</span><span class="n">inverse</span><span class="o">.</span><span class="n">ravel</span><span class="p">()]</span>
+                <span class="n">llr</span> <span class="o">=</span> <span class="o">-</span><span class="mi">2</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">nobs</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">new_weights</span><span class="p">))</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">llr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">new_weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">nobs</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
-            <span class="n">_warn_not_converged</span><span class="p">(</span><span class="n">res</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="s2">"Powell"</span><span class="p">,</span> <span class="s2">"the mean and the variance"</span><span class="p">)</span>
-            <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span><span class="p">:</span>
-                <span class="n">_warn_newton</span><span class="p">(</span><span class="s2">"the mean and the variance"</span><span class="p">)</span>
+            <span class="n">res</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_powell_mean_var</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_opt_skew_kurt</span><span class="p">,</span> <span class="n">skew0</span><span class="p">,</span> <span class="n">kurt0</span><span class="p">)</span>
+            <span class="c1"># the minimum and the warning flag, the last of the output</span>
+            <span class="n">llr</span> <span class="o">=</span> <span class="n">res</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+            <span class="c1"># Pearson's inequality, which every weighting of data with two values</span>
+            <span class="c1"># meets with equality</span>
+            <span class="n">two_values</span> <span class="o">=</span> <span class="n">values</span><span class="o">.</span><span class="n">size</span> <span class="o">==</span> <span class="mi">2</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span> <span class="ow">and</span> <span class="p">(</span>
+                <span class="n">kurt0</span> <span class="o">&lt;</span> <span class="n">skew0</span><span class="o">**</span><span class="mi">2</span> <span class="o">-</span> <span class="mi">2</span> <span class="ow">or</span> <span class="p">(</span><span class="n">two_values</span> <span class="ow">and</span> <span class="n">kurt0</span> <span class="o">&gt;</span> <span class="n">skew0</span><span class="o">**</span><span class="mi">2</span> <span class="o">-</span> <span class="mi">2</span><span class="p">)</span>
+            <span class="p">):</span>
+                <span class="c1"># the Newton iteration fails for every mean and variance</span>
+                <span class="n">llr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">new_weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">nobs</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">_warn_not_converged</span><span class="p">(</span><span class="n">res</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="s2">"Powell"</span><span class="p">,</span> <span class="s2">"the mean and the variance"</span><span class="p">)</span>
+                <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span><span class="p">:</span>
+                    <span class="n">_warn_newton</span><span class="p">(</span><span class="s2">"the mean and the variance"</span><span class="p">)</span>
         <span class="n">p_val</span> <span class="o">=</span> <span class="n">chi2</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">llr</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">result_object</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">return_weights</span><span class="p">:</span>
             <span class="n">_warn_return_weights</span><span class="p">(</span><span class="s2">"DescStatUV.test_joint_skew_kurt"</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">result_object</span> <span class="ow">or</span> <span class="n">return_weights</span><span class="p">:</span>
             <span class="k">return</span> <span class="n">EmpLikeTestResult</span><span class="p">(</span><span class="n">llr</span><span class="p">,</span> <span class="n">p_val</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">new_weights</span><span class="o">.</span><span class="n">T</span><span class="p">)</span>
-        <span class="k">return</span> <span class="n">llr</span><span class="p">,</span> <span class="n">p_val</span>
+        <span class="k">return</span> <span class="n">llr</span><span class="p">,</span> <span class="n">p_val</span></div>
+
 
 <div class="viewcode-block" id="DescStatUV.ci_skew">
 <a class="viewcode-back" href="../../../generated/statsmodels.emplike.descriptive.DescStatUV.ci_skew.html#statsmodels.emplike.descriptive.DescStatUV.ci_skew">[docs]</a>
@@ -3040,10 +3319,11 @@
 <span class="sd">        no positive weights give the correlation `corr0`, and the test</span>
 <span class="sd">        statistic is infinite: ``llr`` is ``inf``, the p-value is 0 and the</span>
 <span class="sd">        weights are nan.  This is the case if the absolute value of `corr0`</span>
-<span class="sd">        is larger than 1, if the data are on a line and `corr0` is not the</span>
-<span class="sd">        sign of its slope, and if no pair of observations has a negative</span>
-<span class="sd">        product of the differences of the two variables while some pair has</span>
-<span class="sd">        a positive one and `corr0` is not positive, or the reverse.</span>
+<span class="sd">        is larger than 1, or is 1 and the data are not on a line, if the data</span>
+<span class="sd">        are on a line and `corr0` is not the sign of its slope, and if no</span>
+<span class="sd">        pair of observations has a negative product of the differences of</span>
+<span class="sd">        the two variables while some pair has a positive one and `corr0` is</span>
+<span class="sd">        not positive, or the reverse.</span>
 
 <span class="sd">        .. versionchanged:: 0.16.0</span>
 
@@ -3051,22 +3331,61 @@
 <span class="sd">           the iteration limit of the Newton iteration for the Lagrange</span>
 <span class="sd">           multiplier.</span>
 
-<span class="sd">        If no weights give the correlation `corr0` with the sample means and</span>
-<span class="sd">        variances, the search over the means and the variances also starts</span>
-<span class="sd">        from those of weights that do, and the smaller of the two minima is</span>
-<span class="sd">        used.</span>
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           A `corr0` of 1 or -1 for data that are not on a line gave a large</span>
+<span class="sd">           finite statistic with a ``ConvergenceWarning``, or for data near a</span>
+<span class="sd">           line a small one without a warning.</span>
+
+<span class="sd">        It is also the case for every `corr0` if a column is constant, since</span>
+<span class="sd">        every weighting of it has a variance of 0, so that no weights have a</span>
+<span class="sd">        correlation.  If the data are on a line and `corr0` is the sign of its</span>
+<span class="sd">        slope, every weighting has the correlation `corr0`, and the statistic</span>
+<span class="sd">        is 0 with equal weights.</span>
 
 <span class="sd">        .. versionchanged:: 0.16.0</span>
 
-<span class="sd">           Only the sample means and variances were used as a start, and a</span>
+<span class="sd">           A constant column gave a statistic of about 0, a p-value of 1 and</span>
+<span class="sd">           equal weights for every `corr0`.</span>
+
+<span class="sd">        The statistic can have several local minima over the means and the</span>
+<span class="sd">        variances.  The Nelder-Mead search starts from the sample means and</span>
+<span class="sd">        variances and from those of weights proportional to</span>
+<span class="sd">        ``exp(t * z0 * z1)`` with the correlation `corr0`, where ``z0`` and</span>
+<span class="sd">        ``z1`` are the standardized data.  If no weights give `corr0` with</span>
+<span class="sd">        the sample means and variances, it also starts from those of equal</span>
+<span class="sd">        weights mixed with a pair of observations.  The smallest minimum at</span>
+<span class="sd">        which the Newton iteration for the Lagrange multiplier converges is</span>
+<span class="sd">        used, and the search is restarted there, once and then, up to 10</span>
+<span class="sd">        times, while it stops at its iteration limit.  The search can still</span>
+<span class="sd">        stop at a local minimum that is not the smallest.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           Only the sample means and variances were used as a start.  A</span>
 <span class="sd">           `corr0` far from the sample correlation gave a large statistic</span>
-<span class="sd">           with weights that did not sum to 1.</span>
+<span class="sd">           with weights that did not sum to 1, and the search could stop at</span>
+<span class="sd">           a local minimum or short of one.</span>
 
 <span class="sd">        .. versionchanged:: 0.16.0</span>
 
 <span class="sd">           The search over the means and the variances rejects negative</span>
 <span class="sd">           variances.  It tried them with a RuntimeWarning about the square</span>
 <span class="sd">           root of a negative number.</span>
+
+<span class="sd">        For data near a line the estimating equations of the variances and</span>
+<span class="sd">        the correlation are combined so that they keep the distance from the</span>
+<span class="sd">        line, and the restarts are in coordinates relative to the line, in</span>
+<span class="sd">        which the statistic changes at similar rates, so that the search is</span>
+<span class="sd">        not stretched along it.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           For data with one less the absolute value of the sample</span>
+<span class="sd">           correlation below about 1e-7, the statistic lost its precision,</span>
+<span class="sd">           and could be about 0 at a `corr0` that is not the sample</span>
+<span class="sd">           correlation.  The search, stretched along the line, stopped a few</span>
+<span class="sd">           percent above the minimum for one less the correlation of 1e-9.</span>
 <span class="sd">        """</span>
         <span class="n">result_object</span> <span class="o">=</span> <span class="n">bool_like</span><span class="p">(</span><span class="n">result_object</span><span class="p">,</span> <span class="s2">"result_object"</span><span class="p">,</span> <span class="n">optional</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
         <span class="n">nobs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">nobs</span>
@@ -3075,62 +3394,130 @@
             <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s2">"Correlation matrix not yet implemented"</span><span class="p">)</span>
         <span class="n">mean</span> <span class="o">=</span> <span class="n">endog</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
         <span class="n">var</span> <span class="o">=</span> <span class="n">endog</span><span class="o">.</span><span class="n">var</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-        <span class="c1"># The search is over the means and the variances in units of the</span>
-        <span class="c1"># standard deviations and the variances of the data, so that it does</span>
-        <span class="c1"># not depend on the units.  Its first steps change each by 5%.</span>
-        <span class="n">units</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">var</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span> <span class="n">var</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">var</span><span class="p">[</span><span class="mi">1</span><span class="p">]),</span> <span class="n">var</span><span class="p">[</span><span class="mi">1</span><span class="p">]])</span>
-        <span class="n">units</span><span class="p">[</span><span class="n">units</span> <span class="o">==</span> <span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="mf">1.0</span>
-        <span class="n">nuis0</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">mean</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">var</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">mean</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">var</span><span class="p">[</span><span class="mi">1</span><span class="p">]])</span> <span class="o">/</span> <span class="n">units</span>
-
-        <span class="n">x0</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">5</span><span class="p">)</span>
-        <span class="n">weights0</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">1.0</span> <span class="o">/</span> <span class="n">nobs</span><span class="p">]</span> <span class="o">*</span> <span class="nb">int</span><span class="p">(</span><span class="n">nobs</span><span class="p">))</span>
-
-        <span class="k">def</span><span class="w"> </span><span class="nf">objective</span><span class="p">(</span><span class="n">params</span><span class="p">):</span>
-            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_opt_correl</span><span class="p">(</span><span class="n">units</span> <span class="o">*</span> <span class="n">params</span><span class="p">,</span> <span class="n">corr0</span><span class="p">,</span> <span class="n">endog</span><span class="p">,</span> <span class="n">nobs</span><span class="p">,</span> <span class="n">x0</span><span class="p">,</span> <span class="n">weights0</span><span class="p">)</span>
-
-        <span class="k">def</span><span class="w"> </span><span class="nf">search</span><span class="p">(</span><span class="n">start</span><span class="p">):</span>
-            <span class="n">res</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">fmin</span><span class="p">(</span><span class="n">objective</span><span class="p">,</span> <span class="n">start</span><span class="p">,</span> <span class="n">full_output</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">disp</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
-            <span class="c1"># whether the Newton iteration converges at the minimum</span>
-            <span class="n">objective</span><span class="p">(</span><span class="n">res</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
-            <span class="k">return</span> <span class="n">res</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span>
-
-        <span class="n">objective</span><span class="p">(</span><span class="n">nuis0</span><span class="p">)</span>
-        <span class="n">start_converged</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span>
-        <span class="n">res</span><span class="p">,</span> <span class="n">converged</span> <span class="o">=</span> <span class="n">search</span><span class="p">(</span><span class="n">nuis0</span><span class="p">)</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="n">start_converged</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">var</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">):</span>
-            <span class="c1"># No weights give the hypothesized correlation with the means and</span>
-            <span class="c1"># the variances of the data.  The search also starts where some</span>
-            <span class="c1"># weights do, if this finds such a point, and the smaller minimum</span>
-            <span class="c1"># at which the Newton iteration converges is kept.</span>
-            <span class="n">start</span> <span class="o">=</span> <span class="n">_corr_start</span><span class="p">(</span><span class="n">endog</span><span class="p">,</span> <span class="n">corr0</span><span class="p">)</span>
-            <span class="k">if</span> <span class="n">start</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-                <span class="n">other</span><span class="p">,</span> <span class="n">other_converged</span> <span class="o">=</span> <span class="n">search</span><span class="p">(</span><span class="n">start</span> <span class="o">/</span> <span class="n">units</span><span class="p">)</span>
-                <span class="k">if</span> <span class="p">(</span><span class="n">other_converged</span><span class="p">,</span> <span class="o">-</span><span class="n">other</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span> <span class="o">&gt;</span> <span class="p">(</span><span class="n">converged</span><span class="p">,</span> <span class="o">-</span><span class="n">res</span><span class="p">[</span><span class="mi">1</span><span class="p">]):</span>
-                    <span class="n">res</span> <span class="o">=</span> <span class="n">other</span>
-        <span class="c1"># the minimum and the warning flag, the last of the output</span>
-        <span class="n">llr</span> <span class="o">=</span> <span class="n">objective</span><span class="p">(</span><span class="n">res</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
-        <span class="n">sign</span> <span class="o">=</span> <span class="n">_concordance</span><span class="p">(</span><span class="n">endog</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">endog</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">])</span>
-        <span class="c1"># the rank of the standardized data does not depend on the units</span>
-        <span class="n">collinear</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">var</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="ow">and</span> <span class="p">(</span>
-            <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">matrix_rank</span><span class="p">((</span><span class="n">endog</span> <span class="o">-</span> <span class="n">mean</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">var</span><span class="p">))</span> <span class="o">&lt;</span> <span class="mi">2</span>
-        <span class="p">)</span>
-        <span class="n">impossible</span> <span class="o">=</span> <span class="p">(</span>
-            <span class="c1"># the Cauchy-Schwarz inequality</span>
-            <span class="nb">abs</span><span class="p">(</span><span class="n">corr0</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span>
-            <span class="c1"># every weighting has a covariance of the sign of every pair</span>
-            <span class="ow">or</span> <span class="n">sign</span> <span class="o">*</span> <span class="n">corr0</span> <span class="o">&lt;</span> <span class="mi">0</span>
-            <span class="ow">or</span> <span class="p">(</span><span class="n">sign</span> <span class="o">!=</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">corr0</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span>
-            <span class="c1"># every weighting of points on a line has a correlation of 1 or -1</span>
-            <span class="ow">or</span> <span class="p">(</span><span class="n">collinear</span> <span class="ow">and</span> <span class="nb">abs</span><span class="p">(</span><span class="n">corr0</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">)</span>
-        <span class="p">)</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span> <span class="ow">and</span> <span class="n">impossible</span><span class="p">:</span>
-            <span class="c1"># the Newton iteration fails for every mean and variance</span>
+        <span class="n">constant</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">endog</span> <span class="o">==</span> <span class="n">endog</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+        <span class="n">line_sign</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span> <span class="k">if</span> <span class="n">constant</span> <span class="k">else</span> <span class="n">_line_sign</span><span class="p">(</span><span class="n">endog</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">constant</span><span class="p">:</span>
+            <span class="c1"># Every weighting of a constant column has a variance of 0, so</span>
+            <span class="c1"># that no weights have a correlation</span>
             <span class="n">llr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">new_weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">nobs</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">corr0</span> <span class="o">==</span> <span class="n">line_sign</span><span class="p">:</span>
+            <span class="c1"># every weighting of points on a line has the correlation corr0,</span>
+            <span class="c1"># so that equal weights maximize the likelihood</span>
+            <span class="n">llr</span> <span class="o">=</span> <span class="mf">0.0</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">new_weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">nobs</span><span class="p">,</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">nobs</span><span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
-            <span class="n">_warn_not_converged</span><span class="p">(</span><span class="n">res</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="s2">"Nelder-Mead"</span><span class="p">,</span> <span class="s2">"the means and the variances"</span><span class="p">)</span>
-            <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span><span class="p">:</span>
-                <span class="n">_warn_newton</span><span class="p">(</span><span class="s2">"the means and the variances"</span><span class="p">)</span>
+            <span class="n">sign</span> <span class="o">=</span> <span class="n">_concordance</span><span class="p">(</span><span class="n">endog</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">endog</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">])</span>
+            <span class="n">collinear</span> <span class="o">=</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">line_sign</span><span class="p">)</span>
+            <span class="n">impossible</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="c1"># the Cauchy-Schwarz inequality, an equality only for points on</span>
+                <span class="c1"># a line, whose correlation of the sign of the slope is above</span>
+                <span class="nb">abs</span><span class="p">(</span><span class="n">corr0</span><span class="p">)</span> <span class="o">&gt;=</span> <span class="mi">1</span>
+                <span class="c1"># every weighting has a covariance of the sign of every pair</span>
+                <span class="ow">or</span> <span class="n">sign</span> <span class="o">*</span> <span class="n">corr0</span> <span class="o">&lt;</span> <span class="mi">0</span>
+                <span class="ow">or</span> <span class="p">(</span><span class="n">sign</span> <span class="o">!=</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">corr0</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span>
+                <span class="c1"># every weighting of points on a line has a correlation of</span>
+                <span class="c1"># 1 or -1</span>
+                <span class="ow">or</span> <span class="p">(</span><span class="n">collinear</span> <span class="ow">and</span> <span class="nb">abs</span><span class="p">(</span><span class="n">corr0</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">)</span>
+            <span class="p">)</span>
+            <span class="c1"># The search is over the means and the variances in units of the</span>
+            <span class="c1"># standard deviations and the variances of the data, so that it</span>
+            <span class="c1"># does not depend on the units.  Its first steps change each by 5%.</span>
+            <span class="n">units</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">var</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span> <span class="n">var</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">var</span><span class="p">[</span><span class="mi">1</span><span class="p">]),</span> <span class="n">var</span><span class="p">[</span><span class="mi">1</span><span class="p">]])</span>
+            <span class="n">nuis0</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">mean</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">var</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">mean</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">var</span><span class="p">[</span><span class="mi">1</span><span class="p">]])</span> <span class="o">/</span> <span class="n">units</span>
+
+            <span class="n">x0</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">5</span><span class="p">)</span>
+            <span class="n">weights0</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">1.0</span> <span class="o">/</span> <span class="n">nobs</span><span class="p">]</span> <span class="o">*</span> <span class="nb">int</span><span class="p">(</span><span class="n">nobs</span><span class="p">))</span>
+
+            <span class="k">def</span><span class="w"> </span><span class="nf">objective</span><span class="p">(</span><span class="n">params</span><span class="p">):</span>
+                <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_opt_correl</span><span class="p">(</span>
+                    <span class="n">units</span> <span class="o">*</span> <span class="n">params</span><span class="p">,</span> <span class="n">corr0</span><span class="p">,</span> <span class="n">endog</span><span class="p">,</span> <span class="n">nobs</span><span class="p">,</span> <span class="n">x0</span><span class="p">,</span> <span class="n">weights0</span>
+                <span class="p">)</span>
+
+            <span class="c1"># Near a line the statistic changes fast across it and slowly</span>
+            <span class="c1"># along it, so that the search, stretched along the line, can</span>
+            <span class="c1"># stop short of a minimum.  The restarts are in the coordinates</span>
+            <span class="c1"># 1 + m0, v0, 1 + (m1 - s * m0) / h and 1 + (v1 - v0) / h, where</span>
+            <span class="c1"># m0, m1, v0 and v1 are the means and the variances of the data</span>
+            <span class="c1"># standardized with the sample means and variances, z0 and z1,</span>
+            <span class="c1"># s is the sign of the sample correlation and h the standard</span>
+            <span class="c1"># deviation of z1 - s * z0, in which it changes at similar rates.</span>
+            <span class="n">std</span> <span class="o">=</span> <span class="p">(</span><span class="n">endog</span> <span class="o">-</span> <span class="n">mean</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">var</span><span class="p">)</span>
+            <span class="n">sample_coords</span> <span class="o">=</span> <span class="n">mean</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">var</span><span class="p">)</span>
+            <span class="n">corr_sign</span> <span class="o">=</span> <span class="o">-</span><span class="mf">1.0</span> <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">std</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">*</span> <span class="n">std</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">])</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="k">else</span> <span class="mf">1.0</span>
+            <span class="c1"># 0 only for points on a line, for which every correlation tested</span>
+            <span class="c1"># is impossible, so that there are no restarts</span>
+            <span class="n">spread</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="n">std</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">corr_sign</span> <span class="o">*</span> <span class="n">std</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">])</span>
+
+            <span class="k">def</span><span class="w"> </span><span class="nf">to_params</span><span class="p">(</span><span class="n">coords</span><span class="p">):</span>
+                <span class="n">m0</span> <span class="o">=</span> <span class="n">coords</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="mi">1</span>
+                <span class="n">m1</span> <span class="o">=</span> <span class="n">corr_sign</span> <span class="o">*</span> <span class="n">m0</span> <span class="o">+</span> <span class="n">spread</span> <span class="o">*</span> <span class="p">(</span><span class="n">coords</span><span class="p">[</span><span class="mi">2</span><span class="p">]</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
+                <span class="n">v1</span> <span class="o">=</span> <span class="n">coords</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="n">spread</span> <span class="o">*</span> <span class="p">(</span><span class="n">coords</span><span class="p">[</span><span class="mi">3</span><span class="p">]</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
+                <span class="n">means</span> <span class="o">=</span> <span class="n">sample_coords</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">m0</span><span class="p">,</span> <span class="n">m1</span><span class="p">])</span>
+                <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">means</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">coords</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">means</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">v1</span><span class="p">])</span>
+
+            <span class="k">def</span><span class="w"> </span><span class="nf">to_coords</span><span class="p">(</span><span class="n">params</span><span class="p">):</span>
+                <span class="n">m0</span><span class="p">,</span> <span class="n">m1</span> <span class="o">=</span> <span class="n">params</span><span class="p">[::</span><span class="mi">2</span><span class="p">]</span> <span class="o">-</span> <span class="n">sample_coords</span>
+                <span class="n">v0</span><span class="p">,</span> <span class="n">v1</span> <span class="o">=</span> <span class="n">params</span><span class="p">[</span><span class="mi">1</span><span class="p">::</span><span class="mi">2</span><span class="p">]</span>
+                <span class="n">diff_m</span> <span class="o">=</span> <span class="p">(</span><span class="n">m1</span> <span class="o">-</span> <span class="n">corr_sign</span> <span class="o">*</span> <span class="n">m0</span><span class="p">)</span> <span class="o">/</span> <span class="n">spread</span>
+                <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mi">1</span> <span class="o">+</span> <span class="n">m0</span><span class="p">,</span> <span class="n">v0</span><span class="p">,</span> <span class="mi">1</span> <span class="o">+</span> <span class="n">diff_m</span><span class="p">,</span> <span class="mi">1</span> <span class="o">+</span> <span class="p">(</span><span class="n">v1</span> <span class="o">-</span> <span class="n">v0</span><span class="p">)</span> <span class="o">/</span> <span class="n">spread</span><span class="p">])</span>
+
+            <span class="k">def</span><span class="w"> </span><span class="nf">search</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="n">line</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+                <span class="k">if</span> <span class="n">line</span><span class="p">:</span>
+                    <span class="n">res</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">fmin</span><span class="p">(</span>
+                        <span class="k">lambda</span> <span class="n">coords</span><span class="p">:</span> <span class="n">objective</span><span class="p">(</span><span class="n">to_params</span><span class="p">(</span><span class="n">coords</span><span class="p">)),</span>
+                        <span class="n">to_coords</span><span class="p">(</span><span class="n">start</span><span class="p">),</span>
+                        <span class="n">full_output</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
+                        <span class="n">disp</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
+                    <span class="p">)</span>
+                    <span class="n">res</span> <span class="o">=</span> <span class="p">(</span><span class="n">to_params</span><span class="p">(</span><span class="n">res</span><span class="p">[</span><span class="mi">0</span><span class="p">]),)</span> <span class="o">+</span> <span class="n">res</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span>
+                <span class="k">else</span><span class="p">:</span>
+                    <span class="n">res</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">fmin</span><span class="p">(</span><span class="n">objective</span><span class="p">,</span> <span class="n">start</span><span class="p">,</span> <span class="n">full_output</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">disp</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+                <span class="c1"># whether the Newton iteration converges at the minimum</span>
+                <span class="n">objective</span><span class="p">(</span><span class="n">res</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+                <span class="k">return</span> <span class="n">res</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span>
+
+            <span class="n">objective</span><span class="p">(</span><span class="n">nuis0</span><span class="p">)</span>
+            <span class="n">start_converged</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span>
+            <span class="n">res</span><span class="p">,</span> <span class="n">converged</span> <span class="o">=</span> <span class="n">search</span><span class="p">(</span><span class="n">nuis0</span><span class="p">)</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">impossible</span><span class="p">:</span>
+                <span class="c1"># The surface has local minima, so that the search also</span>
+                <span class="c1"># starts from the means and the variances of exponentially</span>
+                <span class="c1"># tilted weights with the correlation corr0, and, if no</span>
+                <span class="c1"># weights give it with the sample values, from those of equal</span>
+                <span class="c1"># weights mixed with a pair.  The smallest minimum at which</span>
+                <span class="c1"># the Newton iteration converges is kept.</span>
+                <span class="n">starts</span> <span class="o">=</span> <span class="p">[</span><span class="n">_corr_tilt_start</span><span class="p">(</span><span class="n">endog</span><span class="p">,</span> <span class="n">corr0</span><span class="p">)]</span>
+                <span class="k">if</span> <span class="ow">not</span> <span class="n">start_converged</span><span class="p">:</span>
+                    <span class="n">starts</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">_corr_start</span><span class="p">(</span><span class="n">endog</span><span class="p">,</span> <span class="n">corr0</span><span class="p">))</span>
+                <span class="k">for</span> <span class="n">start</span> <span class="ow">in</span> <span class="n">starts</span><span class="p">:</span>
+                    <span class="k">if</span> <span class="n">start</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                        <span class="n">other</span><span class="p">,</span> <span class="n">other_converged</span> <span class="o">=</span> <span class="n">search</span><span class="p">(</span><span class="n">start</span> <span class="o">/</span> <span class="n">units</span><span class="p">)</span>
+                        <span class="k">if</span> <span class="p">(</span><span class="n">other_converged</span><span class="p">,</span> <span class="o">-</span><span class="n">other</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span> <span class="o">&gt;</span> <span class="p">(</span><span class="n">converged</span><span class="p">,</span> <span class="o">-</span><span class="n">res</span><span class="p">[</span><span class="mi">1</span><span class="p">]):</span>
+                            <span class="n">res</span><span class="p">,</span> <span class="n">converged</span> <span class="o">=</span> <span class="n">other</span><span class="p">,</span> <span class="n">other_converged</span>
+                <span class="c1"># Nelder-Mead can stop short of a minimum, near a line or at</span>
+                <span class="c1"># its iteration limit, so that it is restarted where it</span>
+                <span class="c1"># stopped, in the coordinates relative to the line, once and</span>
+                <span class="c1"># then while it stops at its iteration limit, up to 10 times</span>
+                <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">10</span><span class="p">):</span>
+                    <span class="n">other</span><span class="p">,</span> <span class="n">other_converged</span> <span class="o">=</span> <span class="n">search</span><span class="p">(</span><span class="n">res</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">line</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+                    <span class="k">if</span> <span class="p">(</span><span class="n">other_converged</span><span class="p">,</span> <span class="o">-</span><span class="n">other</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span> <span class="o">&lt;</span> <span class="p">(</span><span class="n">converged</span><span class="p">,</span> <span class="o">-</span><span class="n">res</span><span class="p">[</span><span class="mi">1</span><span class="p">]):</span>
+                        <span class="k">break</span>
+                    <span class="n">res</span><span class="p">,</span> <span class="n">converged</span> <span class="o">=</span> <span class="n">other</span><span class="p">,</span> <span class="n">other_converged</span>
+                    <span class="k">if</span> <span class="ow">not</span> <span class="n">res</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]:</span>
+                        <span class="k">break</span>
+            <span class="c1"># the minimum and the warning flag, the last of the output</span>
+            <span class="n">llr</span> <span class="o">=</span> <span class="n">objective</span><span class="p">(</span><span class="n">res</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span> <span class="ow">and</span> <span class="n">impossible</span><span class="p">:</span>
+                <span class="c1"># the Newton iteration fails for every mean and variance</span>
+                <span class="n">llr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">new_weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">nobs</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">_warn_not_converged</span><span class="p">(</span>
+                    <span class="n">res</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="s2">"Nelder-Mead"</span><span class="p">,</span> <span class="s2">"the means and the variances"</span>
+                <span class="p">)</span>
+                <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span><span class="p">:</span>
+                    <span class="n">_warn_newton</span><span class="p">(</span><span class="s2">"the means and the variances"</span><span class="p">)</span>
         <span class="n">p_val</span> <span class="o">=</span> <span class="n">chi2</span><span class="o">.</span><span class="n">sf</span><span class="p">(</span><span class="n">llr</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">result_object</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">return_weights</span><span class="p">:</span>
             <span class="n">_warn_return_weights</span><span class="p">(</span><span class="s2">"DescStatMV.test_corr"</span><span class="p">)</span>
@@ -3151,35 +3538,99 @@
 <span class="sd">            The significance level.  Default is .05</span>
 
 <span class="sd">        upper_bound : float, optional</span>
-<span class="sd">            Maximum value the upper confidence limit can be.</span>
-<span class="sd">            Default is  99% confidence limit assuming normality.</span>
+<span class="sd">            Maximum value the upper confidence limit can be.  Default is the</span>
+<span class="sd">            99% confidence limit of Fisher's z transformation assuming</span>
+<span class="sd">            normality, moved outward on that scale until the statistic there</span>
+<span class="sd">            is above the critical value.</span>
 
 <span class="sd">        lower_bound : float, optional</span>
-<span class="sd">            Minimum value the lower confidence limit can be.</span>
-<span class="sd">            Default is 99% confidence limit assuming normality.</span>
+<span class="sd">            Minimum value the lower confidence limit can be.  Default is the</span>
+<span class="sd">            99% confidence limit of Fisher's z transformation assuming</span>
+<span class="sd">            normality, moved outward on that scale until the statistic there</span>
+<span class="sd">            is above the critical value.</span>
+
+<span class="sd">            .. versionchanged:: 0.16.0</span>
+
+<span class="sd">               The default bounds are those of Fisher's z transformation,</span>
+<span class="sd">               moved outward until they bracket the limits.  They were</span>
+<span class="sd">               ``r +- 2.5 * sqrt((1 - r**2) / (nobs - 2))``, with ``r`` the</span>
+<span class="sd">               sample correlation, capped at 0.999 and -0.999.  A limit</span>
+<span class="sd">               beyond the cap, for a sample correlation near 1 or -1, raised</span>
+<span class="sd">               a ``ValueError`` from the root finder.</span>
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
 <span class="sd">        Interval : tuple of float</span>
-<span class="sd">            Confidence interval for the correlation</span>
+<span class="sd">            Confidence interval for the correlation.  For points on a line,</span>
+<span class="sd">            ``(1.0, 1.0)`` if its slope is positive and ``(-1.0, -1.0)`` if</span>
+<span class="sd">            it is negative: every weighting has that correlation, so that</span>
+<span class="sd">            ``test_corr`` is finite only there.</span>
+
+<span class="sd">            .. versionchanged:: 0.16.0</span>
+
+<span class="sd">               Points on a line raised a ``ValueError`` from the root finder.</span>
+
+<span class="sd">        Raises</span>
+<span class="sd">        ------</span>
+<span class="sd">        ValueError</span>
+<span class="sd">            If a column is constant.  Every weighting of it has a variance of</span>
+<span class="sd">            0, so that no weights give a correlation, ``test_corr`` is</span>
+<span class="sd">            ``inf`` for every value and the interval is empty.</span>
+
+<span class="sd">            .. versionchanged:: 0.16.0</span>
+
+<span class="sd">               The root finder raised a ``ValueError`` about a function</span>
+<span class="sd">               value of nan, after a ``RuntimeWarning`` about the sample</span>
+<span class="sd">               correlation.</span>
 <span class="sd">        """</span>
         <span class="n">endog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span>
         <span class="n">nobs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">nobs</span>
+        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">endog</span> <span class="o">==</span> <span class="n">endog</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="s2">"The confidence interval for the correlation is empty when a "</span>
+                <span class="s2">"column is constant: no weights give a correlation, and "</span>
+                <span class="s2">"test_corr is inf for every value."</span>
+            <span class="p">)</span>
+        <span class="n">line_sign</span> <span class="o">=</span> <span class="n">_line_sign</span><span class="p">(</span><span class="n">endog</span><span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">line_sign</span><span class="p">):</span>
+            <span class="c1"># every weighting of points on a line has the correlation of the</span>
+            <span class="c1"># sign of its slope, the only value in the interval</span>
+            <span class="k">return</span> <span class="n">line_sign</span><span class="p">,</span> <span class="n">line_sign</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">r0</span> <span class="o">=</span> <span class="n">chi2</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">sig</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
         <span class="n">point_est</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">corrcoef</span><span class="p">(</span><span class="n">endog</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">endog</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">])[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">]</span>
+        <span class="c1"># the statistic less the critical value at each correlation tried,</span>
+        <span class="c1"># which the two root finders and the bounds share</span>
+        <span class="n">values</span> <span class="o">=</span> <span class="p">{}</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">limit_stat</span><span class="p">(</span><span class="n">corr</span><span class="p">):</span>
+            <span class="k">if</span> <span class="n">corr</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">values</span><span class="p">:</span>
+                <span class="n">values</span><span class="p">[</span><span class="n">corr</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_ci_limits_corr</span><span class="p">(</span><span class="n">corr</span><span class="p">)</span>
+            <span class="k">return</span> <span class="n">values</span><span class="p">[</span><span class="n">corr</span><span class="p">]</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">bracket</span><span class="p">(</span><span class="n">direction</span><span class="p">):</span>
+            <span class="c1"># The 99% limit of Fisher's z transformation of the sample</span>
+            <span class="c1"># correlation under normality, moved outward on the z scale, to</span>
+            <span class="c1"># twice its distance from the sample correlation each time, until</span>
+            <span class="c1"># the statistic there is above the critical value, so that it</span>
+            <span class="c1"># brackets the limit.  Near 1 or -1 the interval has a width</span>
+            <span class="c1"># proportional to 1 - r**2, and the normal limit of the</span>
+            <span class="c1"># correlation itself, proportional to sqrt(1 - r**2), is far</span>
+            <span class="c1"># outside it.</span>
+            <span class="n">step</span> <span class="o">=</span> <span class="n">norm</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mf">0.995</span><span class="p">)</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="nb">max</span><span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">1</span><span class="p">))</span>
+            <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">10</span><span class="p">):</span>
+                <span class="n">bound</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">tanh</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arctanh</span><span class="p">(</span><span class="n">point_est</span><span class="p">)</span> <span class="o">+</span> <span class="n">direction</span> <span class="o">*</span> <span class="n">step</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">limit_stat</span><span class="p">(</span><span class="n">bound</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+                    <span class="k">break</span>
+                <span class="n">step</span> <span class="o">*=</span> <span class="mi">2</span>
+            <span class="k">return</span> <span class="n">bound</span>
+
         <span class="k">if</span> <span class="n">upper_bound</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="n">upper_bound</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span>
-                <span class="mf">0.999</span><span class="p">,</span> <span class="n">point_est</span> <span class="o">+</span> <span class="mf">2.5</span> <span class="o">*</span> <span class="p">((</span><span class="mf">1.0</span> <span class="o">-</span> <span class="n">point_est</span><span class="o">**</span><span class="mf">2.0</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">2.0</span><span class="p">))</span> <span class="o">**</span> <span class="mf">0.5</span>
-            <span class="p">)</span>
-
+            <span class="n">upper_bound</span> <span class="o">=</span> <span class="n">bracket</span><span class="p">(</span><span class="mf">1.0</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">lower_bound</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="n">lower_bound</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span>
-                <span class="o">-</span><span class="mf">0.999</span><span class="p">,</span>
-                <span class="n">point_est</span> <span class="o">-</span> <span class="mf">2.5</span> <span class="o">*</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">((</span><span class="mf">1.0</span> <span class="o">-</span> <span class="n">point_est</span><span class="o">**</span><span class="mf">2.0</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">2.0</span><span class="p">))),</span>
-            <span class="p">)</span>
+            <span class="n">lower_bound</span> <span class="o">=</span> <span class="n">bracket</span><span class="p">(</span><span class="o">-</span><span class="mf">1.0</span><span class="p">)</span>
 
-        <span class="n">llim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brenth</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_ci_limits_corr</span><span class="p">,</span> <span class="n">lower_bound</span><span class="p">,</span> <span class="n">point_est</span><span class="p">)</span>
-        <span class="n">ulim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brenth</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_ci_limits_corr</span><span class="p">,</span> <span class="n">point_est</span><span class="p">,</span> <span class="n">upper_bound</span><span class="p">)</span>
+        <span class="n">llim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brenth</span><span class="p">(</span><span class="n">limit_stat</span><span class="p">,</span> <span class="n">lower_bound</span><span class="p">,</span> <span class="n">point_est</span><span class="p">)</span>
+        <span class="n">ulim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brenth</span><span class="p">(</span><span class="n">limit_stat</span><span class="p">,</span> <span class="n">point_est</span><span class="p">,</span> <span class="n">upper_bound</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">llim</span><span class="p">,</span> <span class="n">ulim</span></div>
 </div>
 
