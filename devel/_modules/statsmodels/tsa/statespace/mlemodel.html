@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tsa.statespace.mlemodel &#8212; statsmodels 0.16.0 (+7428)</title>
+    <title>statsmodels.tsa.statespace.mlemodel &#8212; statsmodels 0.16.0 (+7432)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+7428)" />
+  <meta name="docsearch:version" content="0.16.0 (+7432)" />
     <meta name="docbuild:last-update" content="Dec 22, 2026"/>
   
     
@@ -729,6 +729,17 @@
 <span class="c1"># errors from the maximum, the loglikelihood is lower by about d**2 / 2, so</span>
 <span class="c1"># that 0.01 is about 0.14 standard errors.</span>
 <span class="n">_GAIN_TOLERANCE</span> <span class="o">=</span> <span class="mf">0.01</span>
+
+<span class="c1"># The convergence check uses a trial point that the transformation of the</span>
+<span class="c1"># parameters moves far from the step (see MLEModel._polish) only if the</span>
+<span class="c1"># increase of the loglikelihood there is at most _GAIN_RATIO times the</span>
+<span class="c1"># predicted increase. In 217 default fits of state space models, with the data</span>
+<span class="c1"># in units from 1e-3 to 1e3, the increases found without this limit were at</span>
+<span class="c1"># most 2.2 times the predicted increase. Near the bound of 1 of an</span>
+<span class="c1"># autoregressive coefficient, where the step moved it to -1 and the</span>
+<span class="c1"># loglikelihood there was evaluated inaccurately, the increase found was 106</span>
+<span class="c1"># times the predicted increase.</span>
+<span class="n">_GAIN_RATIO</span> <span class="o">=</span> <span class="mf">10.0</span>
 
 <span class="c1"># The polish of a fit (see MLEModel.fit) takes at most _POLISH_STEPS steps of</span>
 <span class="c1"># the outer product of gradients, as long as they are predicted to increase</span>
@@ -1461,7 +1472,10 @@
 <span class="sd">        from the estimate and shortened up to 5 times, looks for a point with</span>
 <span class="sd">        a higher loglikelihood, and if one is higher by more than 0.01, the</span>
 <span class="sd">        fit is polished (see below) or, if it is not, a ConvergenceWarning is</span>
-<span class="sd">        issued.</span>
+<span class="sd">        issued. Near a bound, the transformation of the parameters (see</span>
+<span class="sd">        `transform_params`) can move them far from the step, to where the</span>
+<span class="sd">        loglikelihood may be evaluated inaccurately, so that such a point is</span>
+<span class="sd">        only used if it is higher by at most 10 times the predicted increase.</span>
 <span class="sd">        ``mle_retvals`` has the predicted increase as "predicted_gain" (nan if</span>
 <span class="sd">        a score is not finite) and the increase found as "found_gain" (nan if</span>
 <span class="sd">        the step was not tried or did not increase the loglikelihood). An</span>
@@ -1727,8 +1741,10 @@
 <span class="sd">            of the points that increases the loglikelihood, of the steps ``t *</span>
 <span class="sd">            d`` from `unconstrained` with ``t = 1, 1/2, ..., 1/32``, where d</span>
 <span class="sd">            is the step ``A^+ g`` of the transformed parameters, mapped to the</span>
-<span class="sd">            untransformed parameters. Otherwise, or if none of them increases</span>
-<span class="sd">            the loglikelihood, nan.</span>
+<span class="sd">            untransformed parameters. A point that the transformation moves</span>
+<span class="sd">            far from the step (see `_polish`) is only used if the increase</span>
+<span class="sd">            there is at most _GAIN_RATIO times `predicted`. Otherwise, or if</span>
+<span class="sd">            none of them increases the loglikelihood, nan.</span>
 
 <span class="sd">        Notes</span>
 <span class="sd">        -----</span>
@@ -1741,22 +1757,38 @@
 <span class="sd">        estimate is the maximum. So the increase is only reported as found</span>
 <span class="sd">        if a point that has it exists. The steps are taken in the</span>
 <span class="sd">        untransformed parameters of the optimizer, so that every point is</span>
-<span class="sd">        valid.</span>
+<span class="sd">        valid. Near a bound of the transformation, the mapped step can move</span>
+<span class="sd">        the parameters far beyond the step, for example an autoregressive</span>
+<span class="sd">        coefficient from 1 to -1, where the loglikelihood can be evaluated</span>
+<span class="sd">        inaccurately and far higher than at the maximum, or a variance near 0</span>
+<span class="sd">        to a larger one, where the loglikelihood can be higher. The polish</span>
+<span class="sd">        does not try such a point. The check uses it, unlike the polish, if</span>
+<span class="sd">        the increase there is at most _GAIN_RATIO times the predicted</span>
+<span class="sd">        increase, so that a real increase is reported and a spurious one,</span>
+<span class="sd">        which is far larger, is not.</span>
 <span class="sd">        """</span>
         <span class="n">predicted</span><span class="p">,</span> <span class="n">point</span><span class="p">,</span> <span class="n">value</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_opg_step</span><span class="p">(</span>
-            <span class="n">params</span><span class="p">,</span> <span class="n">unconstrained</span><span class="p">,</span> <span class="n">llf</span><span class="p">,</span> <span class="n">_GAIN_TOLERANCE</span>
+            <span class="n">params</span><span class="p">,</span>
+            <span class="n">unconstrained</span><span class="p">,</span>
+            <span class="n">llf</span><span class="p">,</span>
+            <span class="n">_GAIN_TOLERANCE</span><span class="p">,</span>
+            <span class="n">linear</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+            <span class="n">max_ratio</span><span class="o">=</span><span class="n">_GAIN_RATIO</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">transformed</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">includes_fixed</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
         <span class="n">found</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span> <span class="k">if</span> <span class="n">point</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="nb">float</span><span class="p">(</span><span class="n">value</span> <span class="o">-</span> <span class="n">llf</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">predicted</span><span class="p">,</span> <span class="n">found</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">_opg_step</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">unconstrained</span><span class="p">,</span> <span class="n">llf</span><span class="p">,</span> <span class="n">tolerance</span><span class="p">,</span> <span class="n">linear</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_opg_step</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">unconstrained</span><span class="p">,</span> <span class="n">llf</span><span class="p">,</span> <span class="n">tolerance</span><span class="p">,</span> <span class="n">linear</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">max_ratio</span><span class="o">=</span><span class="kc">None</span>
+    <span class="p">):</span>
         <span class="c1"># The step of `_remaining_gain`, tried if the predicted increase is</span>
         <span class="c1"># above `tolerance`. Returns the predicted increase, the untransformed</span>
         <span class="c1"># free parameters of the point found (None if there is none) and the</span>
         <span class="c1"># loglikelihood there (nan if there is no point). With `linear`, a</span>
         <span class="c1"># point is only used if the transformation moves the parameters about</span>
-        <span class="c1"># as the step intends (see `_polish`).</span>
+        <span class="c1"># as the step intends (see `_polish`), or, if `max_ratio` is given, if</span>
+        <span class="c1"># the increase there is at most `max_ratio` times the predicted one.</span>
         <span class="n">k_params</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
         <span class="n">free</span> <span class="o">=</span> <span class="p">(</span>
             <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_free_params_index</span><span class="p">)</span>
@@ -1804,26 +1836,34 @@
                         <span class="n">error</span> <span class="o">=</span> <span class="n">constrain</span><span class="p">(</span><span class="n">point</span><span class="p">)</span> <span class="o">-</span> <span class="n">start</span> <span class="o">-</span> <span class="n">t</span> <span class="o">*</span> <span class="n">step</span>
                         <span class="k">return</span> <span class="n">error</span> <span class="o">@</span> <span class="n">information</span> <span class="o">@</span> <span class="n">error</span> <span class="o">&lt;=</span> <span class="n">predicted</span> <span class="o">*</span> <span class="n">t</span><span class="o">**</span><span class="mi">2</span> <span class="o">/</span> <span class="mi">2</span>
 
-                <span class="n">point</span><span class="p">,</span> <span class="n">value</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_gain_along</span><span class="p">(</span><span class="n">unconstrained</span><span class="p">,</span> <span class="n">ustep</span><span class="p">,</span> <span class="n">llf</span><span class="p">,</span> <span class="n">follows</span><span class="p">)</span>
+                <span class="n">max_gain</span> <span class="o">=</span> <span class="kc">None</span> <span class="k">if</span> <span class="n">max_ratio</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">max_ratio</span> <span class="o">*</span> <span class="n">predicted</span>
+                <span class="n">point</span><span class="p">,</span> <span class="n">value</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_gain_along</span><span class="p">(</span>
+                    <span class="n">unconstrained</span><span class="p">,</span> <span class="n">ustep</span><span class="p">,</span> <span class="n">llf</span><span class="p">,</span> <span class="n">follows</span><span class="p">,</span> <span class="n">max_gain</span>
+                <span class="p">)</span>
         <span class="k">return</span> <span class="n">predicted</span><span class="p">,</span> <span class="n">point</span><span class="p">,</span> <span class="n">value</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">_gain_along</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">unconstrained</span><span class="p">,</span> <span class="n">ustep</span><span class="p">,</span> <span class="n">llf</span><span class="p">,</span> <span class="n">follows</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_gain_along</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">unconstrained</span><span class="p">,</span> <span class="n">ustep</span><span class="p">,</span> <span class="n">llf</span><span class="p">,</span> <span class="n">follows</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">max_gain</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
         <span class="c1"># The first of the points ``unconstrained + t * ustep``, t = 1, 1/2,</span>
         <span class="c1"># ..., 1/32, where the loglikelihood is higher than `llf`, and the</span>
         <span class="c1"># loglikelihood there, or None and nan. If `follows` is given, a point</span>
-        <span class="c1"># is only tried if ``follows(point, t)`` is True. A trial point is</span>
-        <span class="c1"># only compared with the estimate, and it can be far from it, so that</span>
-        <span class="c1"># its warnings are of no interest, and a point where the model cannot</span>
-        <span class="c1"># be evaluated is skipped.</span>
+        <span class="c1"># is only tried if ``follows(point, t)`` is True, or, if `max_gain` is</span>
+        <span class="c1"># given, it is also used if the loglikelihood there is higher than</span>
+        <span class="c1"># `llf` by at most `max_gain`. A trial point is only compared with the</span>
+        <span class="c1"># estimate, and it can be far from it, so that its warnings are of no</span>
+        <span class="c1"># interest, and a point where the model cannot be evaluated is</span>
+        <span class="c1"># skipped.</span>
         <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="mf">0.5</span> <span class="o">**</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">6</span><span class="p">):</span>
             <span class="n">point</span> <span class="o">=</span> <span class="n">unconstrained</span> <span class="o">+</span> <span class="n">t</span> <span class="o">*</span> <span class="n">ustep</span>
             <span class="k">try</span><span class="p">:</span>
                 <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="nb">all</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">),</span> <span class="n">warnings</span><span class="o">.</span><span class="n">catch_warnings</span><span class="p">():</span>
                     <span class="n">warnings</span><span class="o">.</span><span class="n">simplefilter</span><span class="p">(</span><span class="s2">"ignore"</span><span class="p">)</span>
-                    <span class="k">if</span> <span class="n">follows</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">follows</span><span class="p">(</span><span class="n">point</span><span class="p">,</span> <span class="n">t</span><span class="p">):</span>
+                    <span class="n">limited</span> <span class="o">=</span> <span class="n">follows</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">follows</span><span class="p">(</span><span class="n">point</span><span class="p">,</span> <span class="n">t</span><span class="p">)</span>
+                    <span class="k">if</span> <span class="n">limited</span> <span class="ow">and</span> <span class="n">max_gain</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
                         <span class="k">continue</span>
                     <span class="n">value</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span><span class="p">(</span><span class="n">point</span><span class="p">,</span> <span class="n">transformed</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">includes_fixed</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
             <span class="k">except</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">LinAlgError</span><span class="p">,</span> <span class="ne">ValueError</span><span class="p">):</span>
+                <span class="k">continue</span>
+            <span class="k">if</span> <span class="n">limited</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">value</span> <span class="o">-</span> <span class="n">llf</span> <span class="o">&lt;=</span> <span class="n">max_gain</span><span class="p">:</span>
                 <span class="k">continue</span>
             <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="ow">and</span> <span class="n">value</span> <span class="o">&gt;</span> <span class="n">llf</span><span class="p">:</span>
                 <span class="k">return</span> <span class="n">point</span><span class="p">,</span> <span class="nb">float</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
