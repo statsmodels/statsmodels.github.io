@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tools.sm_exceptions &#8212; statsmodels 0.16.0 (+7347)</title>
+    <title>statsmodels.tools.sm_exceptions &#8212; statsmodels 0.16.0 (+7351)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+7347)" />
+  <meta name="docsearch:version" content="0.16.0 (+7351)" />
     <meta name="docbuild:last-update" content="Dec 22, 2026"/>
   
     
@@ -575,6 +575,48 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 
+<span class="c1"># Modules of decorators whose frames lie between a caller and the statsmodels</span>
+<span class="c1"># function that it called, such as the deprecate_kwarg of pandas</span>
+<span class="n">_DECORATOR_MODULES</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">({</span><span class="s2">"pandas.util._decorators"</span><span class="p">})</span>
+<span class="c1"># statsmodels modules whose functions only wrap the function called: the</span>
+<span class="c1"># results wrappers and the decorators of statsmodels.compat.pandas</span>
+<span class="n">_WRAPPER_MODULES</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">({</span><span class="s2">"statsmodels.base.wrapper"</span><span class="p">,</span> <span class="s2">"statsmodels.compat.pandas"</span><span class="p">})</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_walk_to_caller</span><span class="p">(</span><span class="n">frame</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Walk from a statsmodels frame to the first caller outside statsmodels</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    frame : frame</span>
+<span class="sd">        The frame of the function that issues a warning.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    entry : frame</span>
+<span class="sd">        The outermost statsmodels frame below the caller that is not a</span>
+<span class="sd">        results wrapper or a decorator: the function that the caller called.</span>
+<span class="sd">    level : int</span>
+<span class="sd">        The stack level of the caller, counted from `frame`, which is 1.</span>
+<span class="sd">    """</span>
+    <span class="n">level</span> <span class="o">=</span> <span class="mi">1</span>
+    <span class="n">entry</span> <span class="o">=</span> <span class="n">frame</span>
+    <span class="k">while</span> <span class="n">frame</span><span class="o">.</span><span class="n">f_back</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">name</span> <span class="o">=</span> <span class="n">frame</span><span class="o">.</span><span class="n">f_globals</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"__name__"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span>
+        <span class="n">decorator</span> <span class="o">=</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">_DECORATOR_MODULES</span>
+        <span class="n">in_library</span> <span class="o">=</span> <span class="n">decorator</span> <span class="ow">or</span> <span class="p">(</span>
+            <span class="p">(</span><span class="n">name</span> <span class="o">==</span> <span class="s2">"statsmodels"</span> <span class="ow">or</span> <span class="n">name</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"statsmodels."</span><span class="p">))</span>
+            <span class="ow">and</span> <span class="s2">".tests."</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">name</span>
+        <span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">in_library</span><span class="p">:</span>
+            <span class="k">break</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">decorator</span> <span class="ow">and</span> <span class="n">name</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">_WRAPPER_MODULES</span><span class="p">:</span>
+            <span class="n">entry</span> <span class="o">=</span> <span class="n">frame</span>
+        <span class="n">frame</span> <span class="o">=</span> <span class="n">frame</span><span class="o">.</span><span class="n">f_back</span>
+        <span class="n">level</span> <span class="o">+=</span> <span class="mi">1</span>
+    <span class="k">return</span> <span class="n">entry</span><span class="p">,</span> <span class="n">level</span>
+
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_stacklevel_outside_statsmodels</span><span class="p">():</span>
 <span class="w">    </span><span class="sd">"""</span>
@@ -584,19 +626,36 @@
 <span class="sd">    the function that calls this helper, so that the warning is attributed to</span>
 <span class="sd">    user code and not to one of the many statsmodels frames between the user</span>
 <span class="sd">    and the warning. Modules in a ``tests`` package are treated as user code.</span>
+<span class="sd">    The frames of decorators of pandas, such as ``deprecate_kwarg``, which</span>
+<span class="sd">    wraps some statsmodels functions, are skipped.</span>
 <span class="sd">    """</span>
-    <span class="n">level</span> <span class="o">=</span> <span class="mi">1</span>
-    <span class="n">frame</span> <span class="o">=</span> <span class="n">sys</span><span class="o">.</span><span class="n">_getframe</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>  <span class="c1"># the function that issues the warning</span>
-    <span class="k">while</span> <span class="n">frame</span><span class="o">.</span><span class="n">f_back</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="n">name</span> <span class="o">=</span> <span class="n">frame</span><span class="o">.</span><span class="n">f_globals</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"__name__"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)</span>
-        <span class="n">in_library</span> <span class="o">=</span> <span class="p">(</span>
-            <span class="n">name</span> <span class="o">==</span> <span class="s2">"statsmodels"</span> <span class="ow">or</span> <span class="n">name</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"statsmodels."</span><span class="p">)</span>
-        <span class="p">)</span> <span class="ow">and</span> <span class="s2">".tests."</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">name</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="n">in_library</span><span class="p">:</span>
-            <span class="k">break</span>
-        <span class="n">frame</span> <span class="o">=</span> <span class="n">frame</span><span class="o">.</span><span class="n">f_back</span>
-        <span class="n">level</span> <span class="o">+=</span> <span class="mi">1</span>
-    <span class="k">return</span> <span class="n">level</span>
+    <span class="k">return</span> <span class="n">_walk_to_caller</span><span class="p">(</span><span class="n">sys</span><span class="o">.</span><span class="n">_getframe</span><span class="p">(</span><span class="mi">1</span><span class="p">))[</span><span class="mi">1</span><span class="p">]</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_public_entry</span><span class="p">():</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    The statsmodels function that user code called, and its stack level</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    name : str</span>
+<span class="sd">        The name of the outermost statsmodels function below the first</span>
+<span class="sd">        caller outside statsmodels, skipping the results wrappers and</span>
+<span class="sd">        decorators: ``Class.method`` for a method, the class name for</span>
+<span class="sd">        ``__init__`` and the function name otherwise. For example</span>
+<span class="sd">        ``"SARIMAXResults.forecast"`` when the user called ``forecast``,</span>
+<span class="sd">        which calls ``predict`` and ``get_prediction``.</span>
+<span class="sd">    stacklevel : int</span>
+<span class="sd">        The ``stacklevel`` for ``warnings.warn`` in the function that calls</span>
+<span class="sd">        this helper, as :func:`_stacklevel_outside_statsmodels` gives it.</span>
+<span class="sd">    """</span>
+    <span class="n">entry</span><span class="p">,</span> <span class="n">level</span> <span class="o">=</span> <span class="n">_walk_to_caller</span><span class="p">(</span><span class="n">sys</span><span class="o">.</span><span class="n">_getframe</span><span class="p">(</span><span class="mi">1</span><span class="p">))</span>
+    <span class="n">name</span> <span class="o">=</span> <span class="n">entry</span><span class="o">.</span><span class="n">f_code</span><span class="o">.</span><span class="n">co_name</span>
+    <span class="n">obj</span> <span class="o">=</span> <span class="n">entry</span><span class="o">.</span><span class="n">f_locals</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"self"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">obj</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="bp">cls</span> <span class="o">=</span> <span class="nb">type</span><span class="p">(</span><span class="n">obj</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span>
+        <span class="n">name</span> <span class="o">=</span> <span class="bp">cls</span> <span class="k">if</span> <span class="n">name</span> <span class="o">==</span> <span class="s2">"__init__"</span> <span class="k">else</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">cls</span><span class="si">}</span><span class="s2">.</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">"</span>
+    <span class="k">return</span> <span class="n">name</span><span class="p">,</span> <span class="n">level</span>
 
 
 <span class="c1"># Errors</span>
