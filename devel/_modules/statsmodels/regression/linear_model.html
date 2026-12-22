@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.regression.linear_model &#8212; statsmodels 0.16.0 (+7508)</title>
+    <title>statsmodels.regression.linear_model &#8212; statsmodels 0.16.0 (+7513)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+7508)" />
+  <meta name="docsearch:version" content="0.16.0 (+7513)" />
     <meta name="docbuild:last-update" content="Dec 22, 2026"/>
   
     
@@ -592,7 +592,7 @@
 <span class="sd">"""</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
 
-<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.compat.numpy</span><span class="w"> </span><span class="kn">import</span> <span class="n">inplace_reshape</span><span class="p">,</span> <span class="n">np_matrix_rank</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.compat.numpy</span><span class="w"> </span><span class="kn">import</span> <span class="n">inplace_reshape</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.compat.python</span><span class="w"> </span><span class="kn">import</span> <span class="n">lrange</span><span class="p">,</span> <span class="n">lzip</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">TYPE_CHECKING</span><span class="p">,</span> <span class="n">Literal</span><span class="p">,</span> <span class="n">NamedTuple</span>
@@ -617,7 +617,11 @@
 <span class="c1"># need import in module instead of lazily to copy `__doc__`</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.regression._prediction</span><span class="w"> </span><span class="kn">import</span> <span class="n">PredictionResults</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._decorators</span><span class="w"> </span><span class="kn">import</span> <span class="n">cache_readonly</span><span class="p">,</span> <span class="n">cache_writable</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._lstsq</span><span class="w"> </span><span class="kn">import</span> <span class="n">QRSVD</span><span class="p">,</span> <span class="n">default_rcond</span><span class="p">,</span> <span class="n">numerical_rank</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._lstsq</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">ScaledLstsq</span><span class="p">,</span>
+    <span class="n">column_scaled_rank</span><span class="p">,</span>
+    <span class="n">default_rcond</span><span class="p">,</span>
+<span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.docstring_helpers</span><span class="w"> </span><span class="kn">import</span> <span class="n">Appender</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.sm_exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">ConvergenceWarning</span><span class="p">,</span>
@@ -625,7 +629,6 @@
     <span class="n">MissingDataError</span><span class="p">,</span>
     <span class="n">SingularMatrixWarning</span><span class="p">,</span>
 <span class="p">)</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.tools</span><span class="w"> </span><span class="kn">import</span> <span class="n">pinv_extended</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">array_like</span><span class="p">,</span>
     <span class="n">bool_like</span><span class="p">,</span>
@@ -1030,12 +1033,18 @@
 <span class="sd">        The model degree of freedom.</span>
 
 <span class="sd">        The dof is defined as the rank of the regressor matrix minus 1 if a</span>
-<span class="sd">        constant is included.</span>
+<span class="sd">        constant is included. Before the model is fit, the rank is computed</span>
+<span class="sd">        from the whitened regressors by the rule used in ``fit``, and it does</span>
+<span class="sd">        not fix the value used by ``fit``.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           Before the model is fit, the rank is decided on the whitened</span>
+<span class="sd">           regressors with columns scaled to unit norm, as in ``fit``, and</span>
+<span class="sd">           reading this property no longer sets the value used by ``fit``.</span>
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_df_model</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">rank</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">rank</span> <span class="o">=</span> <span class="n">np_matrix_rank</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">)</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_df_model</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">rank</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_constant</span><span class="p">)</span>
+            <span class="k">return</span> <span class="nb">float</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_rank_before_fit</span><span class="p">()</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_constant</span><span class="p">)</span>
         <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_df_model</span>
 
     <span class="nd">@df_model</span><span class="o">.</span><span class="n">setter</span>
@@ -1048,17 +1057,29 @@
 <span class="sd">        The residual degree of freedom.</span>
 
 <span class="sd">        The dof is defined as the number of observations minus the rank of</span>
-<span class="sd">        the regressor matrix.</span>
+<span class="sd">        the regressor matrix. Before the model is fit, the rank is computed</span>
+<span class="sd">        from the whitened regressors by the rule used in ``fit``, and it does</span>
+<span class="sd">        not fix the value used by ``fit``.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           Before the model is fit, the rank is decided on the whitened</span>
+<span class="sd">           regressors with columns scaled to unit norm, as in ``fit``, and</span>
+<span class="sd">           reading this property no longer sets the value used by ``fit``.</span>
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_df_resid</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">rank</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">rank</span> <span class="o">=</span> <span class="n">np_matrix_rank</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">)</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_df_resid</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">nobs</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">rank</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">nobs</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">_rank_before_fit</span><span class="p">()</span>
         <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_df_resid</span>
 
     <span class="nd">@df_resid</span><span class="o">.</span><span class="n">setter</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">df_resid</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">value</span><span class="p">):</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_df_resid</span> <span class="o">=</span> <span class="n">value</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_rank_before_fit</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="c1"># The rank by the rule of fit, set by fit and cached here until then</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">rank</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">rank</span> <span class="o">=</span> <span class="n">column_scaled_rank</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">wexog</span><span class="p">)</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">rank</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">whiten</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">x</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
@@ -1217,22 +1238,34 @@
 <span class="sd">        design/exogenous variables to solve the least squares minimization.</span>
 
 <span class="sd">        ``method="pinv"`` computes the pseudoinverse of the n x k whitened</span>
-<span class="sd">        design matrix from its singular value decomposition. It supports a</span>
-<span class="sd">        rank-deficient design, with a ``SingularMatrixWarning`` that the</span>
-<span class="sd">        parameters are not uniquely determined.</span>
+<span class="sd">        design matrix from the singular value decomposition of the design</span>
+<span class="sd">        with its columns scaled to unit norm. It supports a rank-deficient</span>
+<span class="sd">        design, with a ``SingularMatrixWarning`` that the parameters are not</span>
+<span class="sd">        uniquely determined.</span>
 
 <span class="sd">        ``method="qr"`` computes the QR factorization of the n x k whitened</span>
-<span class="sd">        design matrix followed by the SVD of the k x k R factor. It returns</span>
-<span class="sd">        the same minimum-norm solution, covariance and pseudoinverse as</span>
-<span class="sd">        "pinv", and also stores the ``effects`` used by ``anova_lm``.</span>
+<span class="sd">        design matrix with its columns scaled to unit norm, followed by the</span>
+<span class="sd">        SVD of the k x k R factor. It returns the same minimum-norm solution,</span>
+<span class="sd">        covariance and pseudoinverse as "pinv", and also stores the</span>
+<span class="sd">        ``effects`` used by ``anova_lm``.</span>
 
-<span class="sd">        For "pinv" and "qr", a singular value of the design is treated as</span>
-<span class="sd">        zero if it is at most ``max(nobs, k) * eps`` times the largest</span>
-<span class="sd">        singular value, where ``eps`` is the machine precision. This is the</span>
-<span class="sd">        rule of ``numpy.linalg.matrix_rank``. The rank, ``rank``, is the</span>
-<span class="sd">        number of singular values above the cutoff and a</span>
+<span class="sd">        For "pinv" and "qr", a singular value of the design with its columns</span>
+<span class="sd">        scaled to unit norm is treated as zero if it is at most</span>
+<span class="sd">        ``max(nobs, k) * eps`` times the largest singular value, where ``eps``</span>
+<span class="sd">        is the machine precision. This is the rule of</span>
+<span class="sd">        ``numpy.linalg.matrix_rank`` applied to the scaled design, so the rank</span>
+<span class="sd">        does not depend on the units of the regressors. The rank, ``rank``,</span>
+<span class="sd">        is the number of singular values above the cutoff and a</span>
 <span class="sd">        ``SingularMatrixWarning`` is issued if it is less than the number of</span>
-<span class="sd">        columns of the design.</span>
+<span class="sd">        columns of the design. The parameters, their covariance and</span>
+<span class="sd">        ``pinv_wexog`` are those of the unscaled design: the minimum-norm</span>
+<span class="sd">        solution if the design is rank-deficient.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           The rank is decided on the design with its columns scaled to unit</span>
+<span class="sd">           norm, and the parameters are computed from the scaled design, so a</span>
+<span class="sd">           change of the units of a regressor does not change the rank.</span>
 
 <span class="sd">        ``method="chol"`` forms the k x k cross product matrix of the whitened</span>
 <span class="sd">        regressors and solves the normal equations ``X'X b = X'y`` with its</span>
@@ -1335,7 +1368,8 @@
                 <span class="ne">FutureWarning</span><span class="p">,</span>
                 <span class="n">stacklevel</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
             <span class="p">)</span>
-        <span class="c1"># One rank rule for "pinv" and "qr": singular values at or below</span>
+        <span class="c1"># One rank rule for "pinv" and "qr": singular values of the design</span>
+        <span class="c1"># with columns scaled to unit norm at or below</span>
         <span class="c1"># rcond * max(singular values) are zero, see tools._lstsq</span>
         <span class="n">rcond</span> <span class="o">=</span> <span class="n">default_rcond</span><span class="p">(</span><span class="o">*</span><span class="bp">self</span><span class="o">.</span><span class="n">wexog</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_pinv_wexog_lazy</span> <span class="o">=</span> <span class="kc">False</span>
@@ -1347,28 +1381,32 @@
                 <span class="n">method</span> <span class="o">=</span> <span class="s2">"pinv"</span>
 
         <span class="k">if</span> <span class="n">method</span> <span class="o">==</span> <span class="s2">"pinv"</span><span class="p">:</span>
-            <span class="n">pinv_wexog</span><span class="p">,</span> <span class="n">singular_values</span> <span class="o">=</span> <span class="n">pinv_extended</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">wexog</span><span class="p">,</span> <span class="n">rcond</span><span class="o">=</span><span class="n">rcond</span><span class="p">)</span>
+            <span class="c1"># SVD of the design with its columns scaled to unit norm, so that</span>
+            <span class="c1"># the rank does not depend on the units of the regressors</span>
+            <span class="n">fact</span> <span class="o">=</span> <span class="n">ScaledLstsq</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">wexog</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"svd"</span><span class="p">)</span>
+            <span class="n">pinv_wexog</span> <span class="o">=</span> <span class="n">fact</span><span class="o">.</span><span class="n">pinv</span><span class="p">(</span><span class="n">rcond</span><span class="p">)</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">pinv_wexog</span> <span class="o">=</span> <span class="n">pinv_wexog</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">normalized_cov_params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span>
                 <span class="n">pinv_wexog</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">transpose</span><span class="p">(</span><span class="n">pinv_wexog</span><span class="p">)</span>
             <span class="p">)</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">wexog_singular_values</span> <span class="o">=</span> <span class="n">singular_values</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">rank</span> <span class="o">=</span> <span class="n">numerical_rank</span><span class="p">(</span><span class="n">singular_values</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">wexog</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="n">rcond</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">wexog_singular_values</span> <span class="o">=</span> <span class="n">fact</span><span class="o">.</span><span class="n">singular_values</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">rank</span> <span class="o">=</span> <span class="n">fact</span><span class="o">.</span><span class="n">rank</span><span class="p">(</span><span class="n">rcond</span><span class="p">)</span>
 
             <span class="n">beta</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">pinv_wexog</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">wendog</span><span class="p">)</span>
 
         <span class="k">elif</span> <span class="n">method</span> <span class="o">==</span> <span class="s2">"qr"</span><span class="p">:</span>
-            <span class="c1"># QR of the design, then the SVD of R. The covariance comes from</span>
-            <span class="c1"># the SVD and not from inv(R'R), which squares the condition number</span>
-            <span class="n">qr_svd</span> <span class="o">=</span> <span class="n">QRSVD</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">wexog</span><span class="p">)</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">normalized_cov_params</span> <span class="o">=</span> <span class="n">qr_svd</span><span class="o">.</span><span class="n">cov_unscaled</span><span class="p">(</span><span class="n">rcond</span><span class="p">)</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">wexog_singular_values</span> <span class="o">=</span> <span class="n">qr_svd</span><span class="o">.</span><span class="n">singular_values</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">rank</span> <span class="o">=</span> <span class="n">qr_svd</span><span class="o">.</span><span class="n">rank</span><span class="p">(</span><span class="n">rcond</span><span class="p">)</span>
+            <span class="c1"># QR of the scaled design, then the SVD of R. The covariance comes</span>
+            <span class="c1"># from the SVD and not from inv(R'R), which squares the condition</span>
+            <span class="c1"># number</span>
+            <span class="n">fact</span> <span class="o">=</span> <span class="n">ScaledLstsq</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">wexog</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"qr"</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">normalized_cov_params</span> <span class="o">=</span> <span class="n">fact</span><span class="o">.</span><span class="n">cov_unscaled</span><span class="p">(</span><span class="n">rcond</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">wexog_singular_values</span> <span class="o">=</span> <span class="n">fact</span><span class="o">.</span><span class="n">singular_values</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">rank</span> <span class="o">=</span> <span class="n">fact</span><span class="o">.</span><span class="n">rank</span><span class="p">(</span><span class="n">rcond</span><span class="p">)</span>
             <span class="c1"># Needed for some covariance estimators, see GH #8157</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">pinv_wexog</span> <span class="o">=</span> <span class="n">qr_svd</span><span class="o">.</span><span class="n">pinv</span><span class="p">(</span><span class="n">rcond</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">pinv_wexog</span> <span class="o">=</span> <span class="n">fact</span><span class="o">.</span><span class="n">pinv</span><span class="p">(</span><span class="n">rcond</span><span class="p">)</span>
             <span class="c1"># used in ANOVA</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">effects</span> <span class="o">=</span> <span class="n">qr_svd</span><span class="o">.</span><span class="n">effects</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">wendog</span><span class="p">)</span>
-            <span class="n">beta</span> <span class="o">=</span> <span class="n">qr_svd</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">wendog</span><span class="p">,</span> <span class="n">rcond</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">effects</span> <span class="o">=</span> <span class="n">fact</span><span class="o">.</span><span class="n">effects</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">wendog</span><span class="p">)</span>
+            <span class="n">beta</span> <span class="o">=</span> <span class="n">fact</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">wendog</span><span class="p">,</span> <span class="n">rcond</span><span class="p">)</span>
 
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">rank</span> <span class="o">&lt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">wexog</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]:</span>
             <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
@@ -4190,9 +4228,9 @@
 <span class="sd">        design must span a proper subspace of the full model's whitened design.</span>
 
 <span class="sd">        Appending the restricted design must not change the numerical rank</span>
-<span class="sd">        of the full design. For nonzero designs, each block is divided by its</span>
-<span class="sd">        Frobenius norm before applying the same relative singular-value</span>
-<span class="sd">        cutoff rule as in OLS to the combined matrix.</span>
+<span class="sd">        of the full design. The rank of the combined matrix is decided by the</span>
+<span class="sd">        rule of ``fit``, on its columns scaled to unit norm, so that the units</span>
+<span class="sd">        of the regressors of either model do not matter.</span>
 
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">nobs</span> <span class="o">!=</span> <span class="n">restricted</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">nobs</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">array_equal</span><span class="p">(</span>
@@ -4207,14 +4245,9 @@
         <span class="k">if</span> <span class="n">restricted_rank</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
             <span class="k">return</span> <span class="kc">True</span>
 
-        <span class="c1"># Scale each design as a whole so that a change of units in one</span>
-        <span class="c1"># model cannot swamp the other at the shared relative rank cutoff.</span>
         <span class="n">full</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">wexog</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
         <span class="n">small</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">restricted</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">wexog</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
-        <span class="n">combined</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">column_stack</span><span class="p">(</span>
-            <span class="p">(</span><span class="n">full</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">full</span><span class="p">),</span> <span class="n">small</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">small</span><span class="p">))</span>
-        <span class="p">)</span>
-        <span class="k">return</span> <span class="n">QRSVD</span><span class="p">(</span><span class="n">combined</span><span class="p">)</span><span class="o">.</span><span class="n">rank</span><span class="p">()</span> <span class="o">==</span> <span class="n">full_rank</span>
+        <span class="k">return</span> <span class="n">column_scaled_rank</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">column_stack</span><span class="p">((</span><span class="n">full</span><span class="p">,</span> <span class="n">small</span><span class="p">)))</span> <span class="o">==</span> <span class="n">full_rank</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_warn_if_not_nested</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">restricted</span><span class="p">):</span>
         <span class="c1"># F and LR comparisons also accept summaries without a design matrix.</span>
