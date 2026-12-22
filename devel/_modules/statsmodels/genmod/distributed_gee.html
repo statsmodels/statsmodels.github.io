@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.genmod.distributed_gee &#8212; statsmodels 0.16.0 (+7501)</title>
+    <title>statsmodels.genmod.distributed_gee &#8212; statsmodels 0.16.0 (+7505)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+7501)" />
+  <meta name="docsearch:version" content="0.16.0 (+7505)" />
     <meta name="docbuild:last-update" content="Dec 22, 2026"/>
   
     
@@ -572,6 +572,7 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">copy</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">gc</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">weakref</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 
@@ -588,6 +589,32 @@
 
 <span class="n">_UNSUPPORTED</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"weights"</span><span class="p">,</span> <span class="s2">"constraint"</span><span class="p">)</span>
 <span class="n">_RESERVED</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"family"</span><span class="p">,</span> <span class="s2">"cov_struct"</span><span class="p">,</span> <span class="s2">"missing"</span><span class="p">,</span> <span class="s2">"update_dep"</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_unlink</span><span class="p">(</span><span class="n">model</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Break the reference cycle of a partition's GEE and its cov_struct</span>
+
+<span class="sd">    GEE and its cov_struct refer to each other, so that reference counting</span>
+<span class="sd">    alone would not free the model and the data of a partition. Returns a</span>
+<span class="sd">    weak reference to the model for ``_free``.</span>
+<span class="sd">    """</span>
+    <span class="n">cov_struct</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="s2">"cov_struct"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">cov_struct</span><span class="p">,</span> <span class="s2">"model"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">is</span> <span class="n">model</span><span class="p">:</span>
+        <span class="n">cov_struct</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="k">return</span> <span class="n">weakref</span><span class="o">.</span><span class="n">ref</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_free</span><span class="p">(</span><span class="n">ref</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Collect the model of ``ref`` if another reference cycle keeps it</span>
+
+<span class="sd">    A full garbage collection takes longer the more objects the process</span>
+<span class="sd">    holds, so it runs only for a model that is still alive once its last</span>
+<span class="sd">    reference is deleted, for example one held by a custom cov_struct.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">ref</span><span class="p">()</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">gc</span><span class="o">.</span><span class="n">collect</span><span class="p">()</span>
 
 
 <span class="k">class</span><span class="w"> </span><span class="nc">_NamesData</span><span class="p">:</span>
@@ -906,9 +933,10 @@
                 <span class="n">stats_k</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">cov_struct</span><span class="o">.</span><span class="n">_dep_stats</span><span class="p">()</span>
                 <span class="n">pooled</span> <span class="o">=</span> <span class="n">stats_k</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
                 <span class="n">dep_stats</span> <span class="o">=</span> <span class="n">_add_dep_stats</span><span class="p">(</span><span class="n">dep_stats</span><span class="p">,</span> <span class="n">stats_k</span><span class="p">)</span> <span class="k">if</span> <span class="n">pooled</span> <span class="k">else</span> <span class="kc">None</span>
-            <span class="c1"># GEE and its cov_struct form a cycle</span>
+            <span class="c1"># free the partition before the next one is built</span>
+            <span class="n">ref</span> <span class="o">=</span> <span class="n">_unlink</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
             <span class="k">del</span> <span class="n">model</span><span class="p">,</span> <span class="n">rslt</span>
-            <span class="n">gc</span><span class="o">.</span><span class="n">collect</span><span class="p">()</span>
+            <span class="n">_free</span><span class="p">(</span><span class="n">ref</span><span class="p">)</span>
 
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog_names</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"partitions is empty."</span><span class="p">)</span>
@@ -942,8 +970,9 @@
             <span class="n">cmat</span> <span class="o">=</span> <span class="n">cmat</span> <span class="o">+</span> <span class="n">cmat_k</span>
             <span class="n">pearson</span> <span class="o">=</span> <span class="n">pearson</span> <span class="o">+</span> <span class="n">pearson_k</span>
             <span class="n">dep_params</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">copy</span><span class="o">.</span><span class="n">deepcopy</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">cov_struct</span><span class="o">.</span><span class="n">dep_params</span><span class="p">))</span>
+            <span class="n">ref</span> <span class="o">=</span> <span class="n">_unlink</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
             <span class="k">del</span> <span class="n">model</span>
-            <span class="n">gc</span><span class="o">.</span><span class="n">collect</span><span class="p">()</span>
+            <span class="n">_free</span><span class="p">(</span><span class="n">ref</span><span class="p">)</span>
         <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">dep_params</span><span class="p">)</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">n_partitions</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
                 <span class="sa">f</span><span class="s2">"partitions returned </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">dep_params</span><span class="p">)</span><span class="si">}</span><span class="s2"> partitions, but "</span>
