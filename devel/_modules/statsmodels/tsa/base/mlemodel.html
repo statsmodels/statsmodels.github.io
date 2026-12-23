@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tsa.base.mlemodel &#8212; statsmodels 0.16.0 (+7539)</title>
+    <title>statsmodels.tsa.base.mlemodel &#8212; statsmodels 0.16.0 (+7546)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+7539)" />
+  <meta name="docsearch:version" content="0.16.0 (+7546)" />
     <meta name="docbuild:last-update" content="Dec 23, 2026"/>
   
     
@@ -570,13 +570,15 @@
 <span class="sd">"""</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">contextlib</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy.stats</span><span class="w"> </span><span class="kn">import</span> <span class="n">norm</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._decorators</span><span class="w"> </span><span class="kn">import</span> <span class="n">cache_readonly</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.eval_measures</span><span class="w"> </span><span class="kn">import</span> <span class="n">aic</span><span class="p">,</span> <span class="n">aicc</span><span class="p">,</span> <span class="n">bic</span><span class="p">,</span> <span class="n">hqic</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.numdiff</span><span class="w"> </span><span class="kn">import</span> <span class="n">approx_fprime_cs</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.numdiff</span><span class="w"> </span><span class="kn">import</span> <span class="n">approx_fprime</span><span class="p">,</span> <span class="n">approx_fprime_cs</span><span class="p">,</span> <span class="n">approx_hess_cs</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.sm_exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">PrecisionWarning</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.tools</span><span class="w"> </span><span class="kn">import</span> <span class="n">_pinv_rank</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">string_like</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">statsmodels.tsa.base.tsa_model</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tsbase</span>
@@ -802,6 +804,82 @@
             <span class="n">result</span> <span class="o">=</span> <span class="n">wrapper_class</span><span class="p">(</span><span class="n">res</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">result</span>
 
+    <span class="nd">@property</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_nobs_loglike</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        The number of observations in the loglikelihood</span>
+
+<span class="sd">        The numerical Hessians are divided by it.</span>
+<span class="sd">        """</span>
+        <span class="k">raise</span> <span class="ne">NotImplementedError</span>
+
+    <span class="nd">@contextlib</span><span class="o">.</span><span class="n">contextmanager</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_loglikeobs_for_steps</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        The loglikelihood of each observation, for the steps of derivatives</span>
+
+<span class="sd">        Yields a function of the parameters that returns the loglikelihood of</span>
+<span class="sd">        each observation, called with the parameters near `params` (and</span>
+<span class="sd">        `kwargs` given to `loglike`), whose scores give the scale of each</span>
+<span class="sd">        parameter in one observation, or None if the model has none. Then the</span>
+<span class="sd">        steps are floored at 0.1.</span>
+<span class="sd">        """</span>
+        <span class="k">yield</span> <span class="kc">None</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_step_floor</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">loglikeobs</span><span class="p">,</span> <span class="n">complex_step</span><span class="p">,</span> <span class="n">centered</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+        <span class="c1"># The smaller of 0.1 and the scale of each parameter in one</span>
+        <span class="c1"># observation, the inverse of the root mean square of its scores.</span>
+        <span class="c1"># Unlike a fixed floor of 0.1, this floor follows the units of the</span>
+        <span class="c1"># data. A parameter that does not change the loglikelihood keeps 0.1.</span>
+        <span class="k">if</span> <span class="n">loglikeobs</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">params</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="mf">0.1</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">complex_step</span><span class="p">:</span>
+            <span class="n">score_obs</span> <span class="o">=</span> <span class="n">approx_fprime_cs</span><span class="p">(</span>
+                <span class="n">params</span><span class="p">,</span> <span class="n">loglikeobs</span><span class="p">,</span> <span class="n">epsilon</span><span class="o">=</span><span class="n">_relative_epsilon</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+            <span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">score_obs</span> <span class="o">=</span> <span class="n">approx_fprime</span><span class="p">(</span>
+                <span class="n">params</span><span class="p">,</span>
+                <span class="n">loglikeobs</span><span class="p">,</span>
+                <span class="n">epsilon</span><span class="o">=</span><span class="n">_relative_epsilon</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="mi">3</span> <span class="k">if</span> <span class="n">centered</span> <span class="k">else</span> <span class="mi">2</span><span class="p">),</span>
+                <span class="n">centered</span><span class="o">=</span><span class="n">centered</span><span class="p">,</span>
+            <span class="p">)</span>
+        <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+            <span class="n">scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_nobs_loglike</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">score_obs</span><span class="o">**</span><span class="mi">2</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">fmin</span><span class="p">(</span><span class="mf">0.1</span><span class="p">,</span> <span class="n">scale</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_finite_difference_epsilon</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">s</span><span class="p">,</span> <span class="n">centered</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Steps of finite-difference derivatives of the loglikelihood</span>
+
+<span class="sd">        The steps are ``EPS**(1/s) * max(|params|, floor)``, relative to the</span>
+<span class="sd">        parameters as given (`kwargs` are passed to `loglike`). Steps</span>
+<span class="sd">        relative to a parameter that is zero, or close to zero, would be so</span>
+<span class="sd">        small that rounding errors dominate, so they are floored by the</span>
+<span class="sd">        smaller of 0.1 and the scale of the parameter in one observation, the</span>
+<span class="sd">        inverse of the root mean square of its scores. These scores are finite</span>
+<span class="sd">        differences with steps relative to the parameters (those of a</span>
+<span class="sd">        parameter of 0.1 for a parameter that is zero). Unlike a fixed floor of</span>
+<span class="sd">        0.1, this floor follows the units of the data. It only matters for</span>
+<span class="sd">        parameters below 0.1 in absolute value.</span>
+<span class="sd">        """</span>
+        <span class="n">params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">ndmin</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="n">floor</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">params</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="mf">0.1</span><span class="p">)</span>
+        <span class="n">small</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">params</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">0.1</span>
+        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">small</span><span class="p">):</span>
+            <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_loglikeobs_for_steps</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span> <span class="k">as</span> <span class="n">loglikeobs</span><span class="p">:</span>
+                <span class="k">if</span> <span class="n">loglikeobs</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+
+                    <span class="k">def</span><span class="w"> </span><span class="nf">loglikeobs_small</span><span class="p">(</span><span class="n">small_params</span><span class="p">):</span>
+                        <span class="n">full_params</span> <span class="o">=</span> <span class="n">params</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+                        <span class="n">full_params</span><span class="p">[</span><span class="n">small</span><span class="p">]</span> <span class="o">=</span> <span class="n">small_params</span>
+                        <span class="k">return</span> <span class="n">loglikeobs</span><span class="p">(</span><span class="n">full_params</span><span class="p">)</span>
+
+                    <span class="n">floor</span><span class="p">[</span><span class="n">small</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_step_floor</span><span class="p">(</span>
+                        <span class="n">params</span><span class="p">[</span><span class="n">small</span><span class="p">],</span> <span class="n">loglikeobs_small</span><span class="p">,</span> <span class="kc">False</span><span class="p">,</span> <span class="n">centered</span><span class="o">=</span><span class="n">centered</span>
+                    <span class="p">)</span>
+        <span class="k">return</span> <span class="n">_relative_epsilon</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">s</span><span class="p">,</span> <span class="n">floor</span><span class="o">=</span><span class="n">floor</span><span class="p">)</span>
+
     <span class="k">def</span><span class="w"> </span><span class="nf">_score_complex_step</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
         <span class="c1"># the default epsilon can be too small</span>
         <span class="c1"># inversion_method = INVERT_UNIVARIATE | SOLVE_LU</span>
@@ -809,6 +887,67 @@
         <span class="n">kwargs</span><span class="p">[</span><span class="s2">"transformed"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
         <span class="n">kwargs</span><span class="p">[</span><span class="s2">"complex_step"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
         <span class="k">return</span> <span class="n">approx_fprime_cs</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span><span class="p">,</span> <span class="n">epsilon</span><span class="o">=</span><span class="n">epsilon</span><span class="p">,</span> <span class="n">kwargs</span><span class="o">=</span><span class="n">kwargs</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_score_finite_difference</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">approx_centered</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+        <span class="n">kwargs</span><span class="p">[</span><span class="s2">"transformed"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
+        <span class="n">epsilon</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_finite_difference_epsilon</span><span class="p">(</span>
+            <span class="n">params</span><span class="p">,</span> <span class="mi">3</span> <span class="k">if</span> <span class="n">approx_centered</span> <span class="k">else</span> <span class="mi">2</span><span class="p">,</span> <span class="n">centered</span><span class="o">=</span><span class="n">approx_centered</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span>
+        <span class="p">)</span>
+        <span class="k">return</span> <span class="n">approx_fprime</span><span class="p">(</span>
+            <span class="n">params</span><span class="p">,</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span><span class="p">,</span>
+            <span class="n">epsilon</span><span class="o">=</span><span class="n">epsilon</span><span class="p">,</span>
+            <span class="n">kwargs</span><span class="o">=</span><span class="n">kwargs</span><span class="p">,</span>
+            <span class="n">centered</span><span class="o">=</span><span class="n">approx_centered</span><span class="p">,</span>
+        <span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_hessian_finite_difference</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">approx_centered</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+        <span class="n">params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">ndmin</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+
+        <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+            <span class="s2">"Calculation of the Hessian using finite differences"</span>
+            <span class="s2">" is usually subject to substantial approximation"</span>
+            <span class="s2">" errors."</span><span class="p">,</span>
+            <span class="n">PrecisionWarning</span><span class="p">,</span>
+            <span class="n">stacklevel</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+        <span class="p">)</span>
+
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">approx_centered</span><span class="p">:</span>
+            <span class="n">epsilon</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_finite_difference_epsilon</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">epsilon</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_finite_difference_epsilon</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="mi">4</span><span class="p">,</span> <span class="n">centered</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span>
+            <span class="p">)</span>
+        <span class="n">hessian</span> <span class="o">=</span> <span class="n">approx_fprime</span><span class="p">(</span>
+            <span class="n">params</span><span class="p">,</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_score_finite_difference</span><span class="p">,</span>
+            <span class="n">epsilon</span><span class="o">=</span><span class="n">epsilon</span><span class="p">,</span>
+            <span class="n">kwargs</span><span class="o">=</span><span class="n">kwargs</span><span class="p">,</span>
+            <span class="n">centered</span><span class="o">=</span><span class="n">approx_centered</span><span class="p">,</span>
+        <span class="p">)</span>
+
+        <span class="k">return</span> <span class="n">hessian</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">_nobs_loglike</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_hessian_complex_step</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Hessian matrix computed by second-order complex-step differentiation</span>
+<span class="sd">        on the `loglike` function</span>
+<span class="sd">        """</span>
+        <span class="n">params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">ndmin</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="n">kwargs</span><span class="p">[</span><span class="s2">"transformed"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
+        <span class="n">kwargs</span><span class="p">[</span><span class="s2">"complex_step"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
+        <span class="c1"># The second derivatives difference complex-step first derivatives</span>
+        <span class="c1"># over real steps, which must be small relative to the scale on which</span>
+        <span class="c1"># the loglikelihood changes with a parameter. That scale depends on the</span>
+        <span class="c1"># units of the data (the variance of data in small units can be far</span>
+        <span class="c1"># below 0.1, the usual floor of the steps), so the floor is lowered to</span>
+        <span class="c1"># the scale of each parameter in one observation.</span>
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_loglikeobs_for_steps</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span> <span class="k">as</span> <span class="n">loglikeobs</span><span class="p">:</span>
+            <span class="n">floor</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_step_floor</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">loglikeobs</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+        <span class="n">epsilon</span> <span class="o">=</span> <span class="n">_relative_epsilon</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="n">floor</span><span class="o">=</span><span class="n">floor</span><span class="p">)</span>
+        <span class="n">hessian</span> <span class="o">=</span> <span class="n">approx_hess_cs</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span><span class="p">,</span> <span class="n">epsilon</span><span class="o">=</span><span class="n">epsilon</span><span class="p">,</span> <span class="n">kwargs</span><span class="o">=</span><span class="n">kwargs</span><span class="p">)</span>
+
+        <span class="k">return</span> <span class="n">hessian</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">_nobs_loglike</span>
 
     <span class="nd">@property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">start_params</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
