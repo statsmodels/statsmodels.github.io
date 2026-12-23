@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tsa.exponential_smoothing.ets &#8212; statsmodels 0.16.0 (+7591)</title>
+    <title>statsmodels.tsa.exponential_smoothing.ets &#8212; statsmodels 0.16.0 (+7602)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+7591)" />
+  <meta name="docsearch:version" content="0.16.0 (+7602)" />
     <meta name="docbuild:last-update" content="Dec 23, 2026"/>
   
     
@@ -711,6 +711,7 @@
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">special</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy.stats</span><span class="w"> </span><span class="kn">import</span> <span class="n">norm</span><span class="p">,</span> <span class="n">rv_continuous</span><span class="p">,</span> <span class="n">rv_discrete</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy.stats.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">rv_frozen</span>
 
@@ -729,6 +730,7 @@
     <span class="n">string_like</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.docstring_helpers</span><span class="w"> </span><span class="kn">import</span> <span class="n">Appender</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.numdiff</span><span class="w"> </span><span class="kn">import</span> <span class="n">approx_fprime</span><span class="p">,</span> <span class="n">approx_hess</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.rng_qrng</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_random_state</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.sm_exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">HessianInversionWarning</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.tools</span><span class="w"> </span><span class="kn">import</span> <span class="n">Bunch</span><span class="p">,</span> <span class="n">_pinv_extended_scaled</span>
@@ -791,6 +793,92 @@
 <span class="c1">#   already satisfy this normalization, so they are used as they are. The</span>
 <span class="c1">#   covariance of the parameters is computed for the m - 1 free initial</span>
 <span class="c1">#   seasonals and mapped back to all m.</span>
+
+
+<span class="n">_FIT_METHODS</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="s2">"lbfgs"</span><span class="p">,</span>
+    <span class="s2">"newton"</span><span class="p">,</span>
+    <span class="s2">"nm"</span><span class="p">,</span>
+    <span class="s2">"bfgs"</span><span class="p">,</span>
+    <span class="s2">"powell"</span><span class="p">,</span>
+    <span class="s2">"cg"</span><span class="p">,</span>
+    <span class="s2">"ncg"</span><span class="p">,</span>
+    <span class="s2">"basinhopping"</span><span class="p">,</span>
+    <span class="s2">"minimize"</span><span class="p">,</span>
+<span class="p">)</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">_BoxTransform</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Smooth bijection from R^k onto the box defined by the parameter bounds</span>
+
+<span class="sd">    The admissible set of the free parameters of an ETS model is a box in the</span>
+<span class="sd">    coordinates used by `ETSModel.fit` (smoothing parameters, with beta and</span>
+<span class="sd">    gamma replaced by beta/alpha and gamma/(1-alpha) unless the user bounds</span>
+<span class="sd">    them, damping parameter and initial states). Solvers other than L-BFGS-B</span>
+<span class="sd">    do not take bounds, so they optimize over unconstrained values `z` and</span>
+<span class="sd">    the model is evaluated at ``x = forward(z)``.</span>
+
+<span class="sd">    A coordinate with two finite bounds uses a scaled logistic function. A</span>
+<span class="sd">    coordinate with only a lower (upper) bound uses the bound plus (minus) a</span>
+<span class="sd">    softplus function, and a coordinate without bounds is not changed.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    bounds : sequence of tuple</span>
+<span class="sd">        The (lower, upper) bounds of each coordinate. A bound is infinite if</span>
+<span class="sd">        the coordinate has none on that side.</span>
+<span class="sd">    """</span>
+
+    <span class="c1"># z is infinite at a bound, and the logistic function is flat near it, so</span>
+    <span class="c1"># that a solver cannot move away from a start value close to a bound (the</span>
+    <span class="c1"># default start values of the smoothing parameters and phi are). The start</span>
+    <span class="c1"># values of a coordinate with two bounds are moved at least this fraction</span>
+    <span class="c1"># of the interval from them. The distance from the only bound of the</span>
+    <span class="c1"># other coordinates is at least ``_margin_one_sided``.</span>
+    <span class="n">_margin</span> <span class="o">=</span> <span class="mf">0.1</span>
+    <span class="n">_margin_one_sided</span> <span class="o">=</span> <span class="mf">1e-8</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">bounds</span><span class="p">):</span>
+        <span class="n">bounds</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">bounds</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">lb</span> <span class="o">=</span> <span class="n">bounds</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">ub</span> <span class="o">=</span> <span class="n">bounds</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">]</span>
+        <span class="n">finite_lb</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">lb</span><span class="p">)</span>
+        <span class="n">finite_ub</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">ub</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_both</span> <span class="o">=</span> <span class="n">finite_lb</span> <span class="o">&amp;</span> <span class="n">finite_ub</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_lower</span> <span class="o">=</span> <span class="n">finite_lb</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">finite_ub</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_upper</span> <span class="o">=</span> <span class="o">~</span><span class="n">finite_lb</span> <span class="o">&amp;</span> <span class="n">finite_ub</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">forward</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">z</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Map unconstrained values to the box"""</span>
+        <span class="n">z</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+        <span class="n">x</span> <span class="o">=</span> <span class="n">z</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+        <span class="n">both</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_both</span>
+        <span class="n">lb</span><span class="p">,</span> <span class="n">ub</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">lb</span><span class="p">[</span><span class="n">both</span><span class="p">],</span> <span class="bp">self</span><span class="o">.</span><span class="n">ub</span><span class="p">[</span><span class="n">both</span><span class="p">]</span>
+        <span class="n">x</span><span class="p">[</span><span class="n">both</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">lb</span> <span class="o">+</span> <span class="p">(</span><span class="n">ub</span> <span class="o">-</span> <span class="n">lb</span><span class="p">)</span> <span class="o">*</span> <span class="n">special</span><span class="o">.</span><span class="n">expit</span><span class="p">(</span><span class="n">z</span><span class="p">[</span><span class="n">both</span><span class="p">]),</span> <span class="n">lb</span><span class="p">,</span> <span class="n">ub</span><span class="p">)</span>
+        <span class="n">lower</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lower</span>
+        <span class="n">x</span><span class="p">[</span><span class="n">lower</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">lb</span><span class="p">[</span><span class="n">lower</span><span class="p">]</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">logaddexp</span><span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">z</span><span class="p">[</span><span class="n">lower</span><span class="p">])</span>
+        <span class="n">upper</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_upper</span>
+        <span class="n">x</span><span class="p">[</span><span class="n">upper</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">ub</span><span class="p">[</span><span class="n">upper</span><span class="p">]</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">logaddexp</span><span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">z</span><span class="p">[</span><span class="n">upper</span><span class="p">])</span>
+        <span class="k">return</span> <span class="n">x</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">inverse</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">x</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Map values in the box to unconstrained values"""</span>
+        <span class="n">x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+        <span class="n">z</span> <span class="o">=</span> <span class="n">x</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+        <span class="n">eps</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_margin</span>
+        <span class="n">both</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_both</span>
+        <span class="n">lb</span><span class="p">,</span> <span class="n">ub</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">lb</span><span class="p">[</span><span class="n">both</span><span class="p">],</span> <span class="bp">self</span><span class="o">.</span><span class="n">ub</span><span class="p">[</span><span class="n">both</span><span class="p">]</span>
+        <span class="n">u</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">((</span><span class="n">x</span><span class="p">[</span><span class="n">both</span><span class="p">]</span> <span class="o">-</span> <span class="n">lb</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">ub</span> <span class="o">-</span> <span class="n">lb</span><span class="p">),</span> <span class="n">eps</span><span class="p">,</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">eps</span><span class="p">)</span>
+        <span class="n">z</span><span class="p">[</span><span class="n">both</span><span class="p">]</span> <span class="o">=</span> <span class="n">special</span><span class="o">.</span><span class="n">logit</span><span class="p">(</span><span class="n">u</span><span class="p">)</span>
+        <span class="c1"># the inverse of the softplus function, log(exp(d) - 1)</span>
+        <span class="n">lower</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lower</span>
+        <span class="n">d</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="n">x</span><span class="p">[</span><span class="n">lower</span><span class="p">]</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">lb</span><span class="p">[</span><span class="n">lower</span><span class="p">],</span> <span class="bp">self</span><span class="o">.</span><span class="n">_margin_one_sided</span><span class="p">)</span>
+        <span class="n">z</span><span class="p">[</span><span class="n">lower</span><span class="p">]</span> <span class="o">=</span> <span class="n">d</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">expm1</span><span class="p">(</span><span class="o">-</span><span class="n">d</span><span class="p">))</span>
+        <span class="n">upper</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_upper</span>
+        <span class="n">d</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">ub</span><span class="p">[</span><span class="n">upper</span><span class="p">]</span> <span class="o">-</span> <span class="n">x</span><span class="p">[</span><span class="n">upper</span><span class="p">],</span> <span class="bp">self</span><span class="o">.</span><span class="n">_margin_one_sided</span><span class="p">)</span>
+        <span class="n">z</span><span class="p">[</span><span class="n">upper</span><span class="p">]</span> <span class="o">=</span> <span class="n">d</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">expm1</span><span class="p">(</span><span class="o">-</span><span class="n">d</span><span class="p">))</span>
+        <span class="k">return</span> <span class="n">z</span>
 
 
 <div class="viewcode-block" id="ETSModel">
@@ -1672,6 +1760,7 @@
         <span class="n">callback</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
         <span class="n">return_params</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
         <span class="n">param_index</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">method</span><span class="o">=</span><span class="s2">"lbfgs"</span><span class="p">,</span>
         <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
     <span class="p">):</span>
 <span class="w">        </span><span class="sa">r</span><span class="sd">"""</span>
@@ -1683,7 +1772,9 @@
 <span class="sd">        constructor, also the initial states</span>
 <span class="sd">        :math:`l_{-1}, b_{-1}, s_{-1}, \ldots, s_{-m}`.</span>
 
-<span class="sd">        The fit is performed using the L-BFGS algorithm.</span>
+<span class="sd">        By default, the fit is performed using the L-BFGS algorithm, which</span>
+<span class="sd">        keeps the parameters within their bounds. Other solvers can be chosen</span>
+<span class="sd">        with `method`.</span>
 
 <span class="sd">        .. versionchanged:: 0.16.0</span>
 
@@ -1758,14 +1849,29 @@
 
 <span class="sd">               The default "integer" index is deprecated and will change to</span>
 <span class="sd">               "names". Pass "names" to use the future default now.</span>
+<span class="sd">        method : str, optional</span>
+<span class="sd">            The solver of the optimization, as in</span>
+<span class="sd">            :meth:`statsmodels.base.model.LikelihoodModel.fit`: one of</span>
+<span class="sd">            "lbfgs" (the default), "newton", "nm", "bfgs", "powell", "cg",</span>
+<span class="sd">            "ncg", "basinhopping" and "minimize". The parameters stay within</span>
+<span class="sd">            their bounds with each solver, see Notes.</span>
+
+<span class="sd">            .. versionadded:: 0.16.0</span>
 <span class="sd">        **kwargs</span>
-<span class="sd">            Additional keyword arguments to pass to the optimizer.</span>
+<span class="sd">            Additional keyword arguments to pass to the optimizer. The</span>
+<span class="sd">            optional arguments of each solver are listed in the Notes of</span>
+<span class="sd">            :meth:`statsmodels.base.model.LikelihoodModel.fit`.</span>
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
 <span class="sd">        results : ETSResults or ndarray</span>
 <span class="sd">            The fitted model results, or the array of fitted parameters if</span>
 <span class="sd">            `return_params` is True.</span>
+
+<span class="sd">        See Also</span>
+<span class="sd">        --------</span>
+<span class="sd">        statsmodels.base.model.LikelihoodModel.fit : The solvers, their options</span>
+<span class="sd">            and the optimization output.</span>
 
 <span class="sd">        Notes</span>
 <span class="sd">        -----</span>
@@ -1791,8 +1897,38 @@
 <span class="sd">           They were ``pgtol=1e-5`` and ``factr=1e7``, the defaults of</span>
 <span class="sd">           ``scipy.optimize.fmin_l_bfgs_b``, with which fits stopped short of</span>
 <span class="sd">           the maximum more often.</span>
+
+<span class="sd">        The other solvers cannot take bounds, so they minimize the negative</span>
+<span class="sd">        log-likelihood over unconstrained values that are mapped to the</span>
+<span class="sd">        bounds: a scaled logistic function if a parameter has a lower and an</span>
+<span class="sd">        upper bound, a softplus function if it has only one of them, and the</span>
+<span class="sd">        parameter itself if it has none. The estimated parameters are always</span>
+<span class="sd">        within the bounds, and a parameter that is at a bound with L-BFGS-B</span>
+<span class="sd">        is only approached. The solvers use central finite difference</span>
+<span class="sd">        approximations of the gradient and the Hessian of the log-likelihood</span>
+<span class="sd">        in the unconstrained values. `callback` and ``mle_retvals["allvecs"]``</span>
+<span class="sd">        (with ``retall=True``) are in the parameters of the model, as with</span>
+<span class="sd">        L-BFGS-B, but the other entries of ``mle_retvals``, such as the</span>
+<span class="sd">        gradient, are in the unconstrained values. The covariance of the</span>
+<span class="sd">        parameters is computed at the estimated parameters in the same way for</span>
+<span class="sd">        every solver.</span>
+
+<span class="sd">        The logistic function is flat near the bounds, so the start value of a</span>
+<span class="sd">        parameter that has two bounds is moved to at least a tenth of the</span>
+<span class="sd">        width of its interval from them, for example the default start value</span>
+<span class="sd">        of `damping_trend`. The log-likelihood of ETS models can have several</span>
+<span class="sd">        local maxima, and the other solvers may stop at another one than</span>
+<span class="sd">        L-BFGS-B, or fail to converge, for example "newton" if the start</span>
+<span class="sd">        values are not close to the maximum. Check</span>
+<span class="sd">        ``mle_retvals["converged"]`` and compare the log-likelihood with the</span>
+<span class="sd">        L-BFGS-B fit.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           Added the argument `method`.</span>
 <span class="sd">        """</span>
         <span class="n">param_index</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_check_param_index</span><span class="p">(</span><span class="n">param_index</span><span class="p">,</span> <span class="ow">not</span> <span class="n">return_params</span><span class="p">)</span>
+        <span class="n">method</span> <span class="o">=</span> <span class="n">string_like</span><span class="p">(</span><span class="n">method</span><span class="p">,</span> <span class="s2">"method"</span><span class="p">,</span> <span class="n">options</span><span class="o">=</span><span class="n">_FIT_METHODS</span><span class="p">)</span>
 
         <span class="k">if</span> <span class="n">start_params</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">start_params</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">start_params</span>
@@ -1830,7 +1966,7 @@
             <span class="n">is_fixed</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_k_params_internal</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
             <span class="n">fixed_values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty_like</span><span class="p">(</span><span class="n">internal_start_params</span><span class="p">)</span>
             <span class="n">params_without_fixed</span> <span class="o">=</span> <span class="p">[]</span>
-            <span class="n">kwargs</span><span class="p">[</span><span class="s2">"bounds"</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+            <span class="n">free_bounds</span> <span class="o">=</span> <span class="p">[]</span>
             <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_k_params_internal</span><span class="p">):</span>
                 <span class="k">if</span> <span class="n">bounds</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="n">bounds</span><span class="p">[</span><span class="n">i</span><span class="p">][</span><span class="mi">1</span><span class="p">]:</span>
                     <span class="n">is_fixed</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
@@ -1842,20 +1978,36 @@
                     <span class="p">)</span>
                 <span class="k">else</span><span class="p">:</span>
                     <span class="n">params_without_fixed</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">internal_start_params</span><span class="p">[</span><span class="n">i</span><span class="p">])</span>
-                    <span class="n">kwargs</span><span class="p">[</span><span class="s2">"bounds"</span><span class="p">]</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">bounds</span><span class="p">[</span><span class="n">i</span><span class="p">])</span>
+                    <span class="n">free_bounds</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">bounds</span><span class="p">[</span><span class="n">i</span><span class="p">])</span>
             <span class="n">params_without_fixed</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">params_without_fixed</span><span class="p">)</span>
 
             <span class="c1"># pre-allocate memory for smoothing results</span>
             <span class="n">yhat</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">nobs</span><span class="p">)</span>
             <span class="n">xhat</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="bp">self</span><span class="o">.</span><span class="n">nobs</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_states_internal</span><span class="p">))</span>
 
-            <span class="n">kwargs</span><span class="p">[</span><span class="s2">"approx_grad"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
-            <span class="c1"># Tighter than the defaults of SciPy (see the Notes)</span>
-            <span class="n">kwargs</span><span class="o">.</span><span class="n">setdefault</span><span class="p">(</span><span class="s2">"pgtol"</span><span class="p">,</span> <span class="mf">1e-8</span><span class="p">)</span>
-            <span class="n">kwargs</span><span class="o">.</span><span class="n">setdefault</span><span class="p">(</span><span class="s2">"factr"</span><span class="p">,</span> <span class="mf">10.0</span><span class="p">)</span>
-            <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">use_internal_loglike</span><span class="p">():</span>
+            <span class="k">if</span> <span class="n">method</span> <span class="o">==</span> <span class="s2">"lbfgs"</span><span class="p">:</span>
+                <span class="n">transform</span> <span class="o">=</span> <span class="kc">None</span>
+                <span class="n">kwargs</span><span class="p">[</span><span class="s2">"bounds"</span><span class="p">]</span> <span class="o">=</span> <span class="n">free_bounds</span>
+                <span class="n">kwargs</span><span class="p">[</span><span class="s2">"approx_grad"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
+                <span class="c1"># Tighter than the defaults of SciPy (see the Notes)</span>
+                <span class="n">kwargs</span><span class="o">.</span><span class="n">setdefault</span><span class="p">(</span><span class="s2">"pgtol"</span><span class="p">,</span> <span class="mf">1e-8</span><span class="p">)</span>
+                <span class="n">kwargs</span><span class="o">.</span><span class="n">setdefault</span><span class="p">(</span><span class="s2">"factr"</span><span class="p">,</span> <span class="mf">10.0</span><span class="p">)</span>
+                <span class="n">fit_start_params</span> <span class="o">=</span> <span class="n">params_without_fixed</span>
+                <span class="n">fit_callback</span> <span class="o">=</span> <span class="n">callback</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="c1"># The solver cannot take bounds: optimize over unconstrained</span>
+                <span class="c1"># values that are mapped to the bounds</span>
+                <span class="n">transform</span> <span class="o">=</span> <span class="n">_BoxTransform</span><span class="p">(</span><span class="n">free_bounds</span><span class="p">)</span>
+                <span class="n">fit_start_params</span> <span class="o">=</span> <span class="n">transform</span><span class="o">.</span><span class="n">inverse</span><span class="p">(</span><span class="n">params_without_fixed</span><span class="p">)</span>
+                <span class="n">fit_callback</span> <span class="o">=</span> <span class="n">callback</span>
+                <span class="k">if</span> <span class="n">callback</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+
+                    <span class="k">def</span><span class="w"> </span><span class="nf">fit_callback</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">):</span>
+                        <span class="k">return</span> <span class="n">callback</span><span class="p">(</span><span class="n">transform</span><span class="o">.</span><span class="n">forward</span><span class="p">(</span><span class="n">z</span><span class="p">),</span> <span class="o">*</span><span class="n">args</span><span class="p">)</span>
+
+            <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">use_internal_loglike</span><span class="p">(</span><span class="n">transform</span><span class="o">=</span><span class="n">transform</span><span class="p">):</span>
                 <span class="n">mlefit</span> <span class="o">=</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span>
-                    <span class="n">params_without_fixed</span><span class="p">,</span>
+                    <span class="n">fit_start_params</span><span class="p">,</span>
                     <span class="n">fargs</span><span class="o">=</span><span class="p">(</span>
                         <span class="n">yhat</span><span class="p">,</span>
                         <span class="n">xhat</span><span class="p">,</span>
@@ -1865,14 +2017,26 @@
                         <span class="n">use_gamma_star</span><span class="p">,</span>
                         <span class="n">derive_last_seasonal</span><span class="p">,</span>
                     <span class="p">),</span>
-                    <span class="n">method</span><span class="o">=</span><span class="s2">"lbfgs"</span><span class="p">,</span>
+                    <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span>
                     <span class="n">maxiter</span><span class="o">=</span><span class="n">maxiter</span><span class="p">,</span>
                     <span class="n">full_output</span><span class="o">=</span><span class="n">full_output</span><span class="p">,</span>
                     <span class="n">disp</span><span class="o">=</span><span class="n">disp</span><span class="p">,</span>
-                    <span class="n">callback</span><span class="o">=</span><span class="n">callback</span><span class="p">,</span>
+                    <span class="n">callback</span><span class="o">=</span><span class="n">fit_callback</span><span class="p">,</span>
                     <span class="n">skip_hessian</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
                     <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
                 <span class="p">)</span>
+            <span class="k">if</span> <span class="n">transform</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="c1"># report the parameters of the model, not the unconstrained ones</span>
+                <span class="n">mlefit</span><span class="o">.</span><span class="n">params</span> <span class="o">=</span> <span class="n">transform</span><span class="o">.</span><span class="n">forward</span><span class="p">(</span><span class="n">mlefit</span><span class="o">.</span><span class="n">params</span><span class="p">)</span>
+                <span class="c1"># the start values that were used, as for L-BFGS-B</span>
+                <span class="n">mlefit</span><span class="o">.</span><span class="n">mle_settings</span><span class="p">[</span><span class="s2">"start_params"</span><span class="p">]</span> <span class="o">=</span> <span class="n">transform</span><span class="o">.</span><span class="n">forward</span><span class="p">(</span>
+                    <span class="n">fit_start_params</span>
+                <span class="p">)</span>
+                <span class="n">retvals</span> <span class="o">=</span> <span class="n">mlefit</span><span class="o">.</span><span class="n">mle_retvals</span>
+                <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">retvals</span><span class="p">,</span> <span class="nb">dict</span><span class="p">)</span> <span class="ow">and</span> <span class="s2">"allvecs"</span> <span class="ow">in</span> <span class="n">retvals</span><span class="p">:</span>
+                    <span class="n">retvals</span><span class="p">[</span><span class="s2">"allvecs"</span><span class="p">]</span> <span class="o">=</span> <span class="p">[</span>
+                        <span class="n">transform</span><span class="o">.</span><span class="n">forward</span><span class="p">(</span><span class="n">z</span><span class="p">)</span> <span class="k">for</span> <span class="n">z</span> <span class="ow">in</span> <span class="n">retvals</span><span class="p">[</span><span class="s2">"allvecs"</span><span class="p">]</span>
+                    <span class="p">]</span>
             <span class="c1"># convert params back</span>
             <span class="c1"># first, insert fixed params</span>
             <span class="n">fitted_params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty_like</span><span class="p">(</span><span class="n">internal_start_params</span><span class="p">)</span>
@@ -1992,13 +2156,46 @@
 <div class="viewcode-block" id="ETSModel.use_internal_loglike">
 <a class="viewcode-back" href="../../../../generated/statsmodels.tsa.exponential_smoothing.ets.ETSModel.use_internal_loglike.html#statsmodels.tsa.exponential_smoothing.ets.ETSModel.use_internal_loglike">[docs]</a>
     <span class="nd">@contextlib</span><span class="o">.</span><span class="n">contextmanager</span>
-    <span class="k">def</span><span class="w"> </span><span class="nf">use_internal_loglike</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">use_internal_loglike</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">transform</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Use the log-likelihood of the internal parameters, for the fit</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        transform : _BoxTransform, optional</span>
+<span class="sd">            If given, the parameters are unconstrained values that are</span>
+<span class="sd">            mapped to the internal parameters by this transformation. The</span>
+<span class="sd">            score and the Hessian, which the solvers call, are then central</span>
+<span class="sd">            finite difference derivatives of the log-likelihood with respect</span>
+<span class="sd">            to them.</span>
+<span class="sd">        """</span>
         <span class="n">external_loglike</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_loglike_internal</span>
+        <span class="k">if</span> <span class="n">transform</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_loglike_internal</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="k">yield</span>
+            <span class="k">finally</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span> <span class="o">=</span> <span class="n">external_loglike</span>
+            <span class="k">return</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">loglike</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">):</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_loglike_internal</span><span class="p">(</span><span class="n">transform</span><span class="o">.</span><span class="n">forward</span><span class="p">(</span><span class="n">z</span><span class="p">),</span> <span class="o">*</span><span class="n">args</span><span class="p">)</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">score</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">):</span>
+            <span class="n">grad</span> <span class="o">=</span> <span class="n">approx_fprime</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="n">loglike</span><span class="p">,</span> <span class="n">args</span><span class="o">=</span><span class="n">args</span><span class="p">,</span> <span class="n">centered</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">atleast_1d</span><span class="p">(</span><span class="n">grad</span><span class="p">)</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">hessian</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">):</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">atleast_2d</span><span class="p">(</span><span class="n">approx_hess</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="n">loglike</span><span class="p">,</span> <span class="n">args</span><span class="o">=</span><span class="n">args</span><span class="p">))</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span> <span class="o">=</span> <span class="n">loglike</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">score</span> <span class="o">=</span> <span class="n">score</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">hessian</span> <span class="o">=</span> <span class="n">hessian</span>
         <span class="k">try</span><span class="p">:</span>
             <span class="k">yield</span>
         <span class="k">finally</span><span class="p">:</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span> <span class="o">=</span> <span class="n">external_loglike</span></div>
+            <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span> <span class="o">=</span> <span class="n">external_loglike</span>
+            <span class="k">del</span> <span class="bp">self</span><span class="o">.</span><span class="n">score</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">hessian</span></div>
 
 
     <span class="nd">@contextlib</span><span class="o">.</span><span class="n">contextmanager</span>
