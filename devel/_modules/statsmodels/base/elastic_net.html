@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.base.elastic_net &#8212; statsmodels 0.16.0 (+7711)</title>
+    <title>statsmodels.base.elastic_net &#8212; statsmodels 0.16.0 (+7717)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+7711)" />
+  <meta name="docsearch:version" content="0.16.0 (+7717)" />
     <meta name="docbuild:last-update" content="Dec 24, 2026"/>
   
     
@@ -559,7 +559,9 @@
                 <article class="bd-article">
                   
   <h1>Source code for statsmodels.base.elastic_net</h1><div class="highlight"><pre>
-<span></span><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span></span><span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">pandas.api.types</span><span class="w"> </span><span class="kn">import</span> <span class="n">is_integer_dtype</span>
 
@@ -573,6 +575,7 @@
     <span class="n">match_by_labels</span><span class="p">,</span>
     <span class="n">string_like</span><span class="p">,</span>
 <span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.sm_exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">DomainWarning</span>
 
 <span class="sd">"""</span>
 <span class="sd">Elastic net regularization.</span>
@@ -667,6 +670,19 @@
     <span class="k">if</span> <span class="n">lookup</span> <span class="ow">and</span> <span class="n">integer_labels</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">match</span><span class="o">.</span><span class="n">matched</span><span class="p">:</span>
         <span class="k">return</span> <span class="n">alpha</span>
     <span class="k">return</span> <span class="n">alpha</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">()</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_new_model</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    A model of the same class as `model`, with other data</span>
+
+<span class="sd">    Helper for `fit_elasticnet`. A `model` with a link that does not respect</span>
+<span class="sd">    the domain of the family has given a DomainWarning when it was created,</span>
+<span class="sd">    which is not repeated for the internal models.</span>
+<span class="sd">    """</span>
+    <span class="k">with</span> <span class="n">warnings</span><span class="o">.</span><span class="n">catch_warnings</span><span class="p">():</span>
+        <span class="n">warnings</span><span class="o">.</span><span class="n">simplefilter</span><span class="p">(</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">DomainWarning</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">model</span><span class="o">.</span><span class="vm">__class__</span><span class="p">(</span><span class="o">*</span><span class="n">args</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_gen_npfuncs</span><span class="p">(</span><span class="n">k</span><span class="p">,</span> <span class="n">L1_wt</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="n">loglike_kwds</span><span class="p">,</span> <span class="n">score_kwds</span><span class="p">,</span> <span class="n">hess_kwds</span><span class="p">):</span>
@@ -772,6 +788,8 @@
         <span class="c1"># Sweep through the parameters</span>
         <span class="n">params_save</span> <span class="o">=</span> <span class="n">params</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
         <span class="n">full_sweep</span> <span class="o">=</span> <span class="ow">not</span> <span class="n">params_zero</span><span class="o">.</span><span class="n">any</span><span class="p">()</span>
+        <span class="c1"># True if a step of this sweep would have left the domain of the model</span>
+        <span class="n">limited</span> <span class="o">=</span> <span class="kc">False</span>
         <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">k_exog</span><span class="p">):</span>
 
             <span class="c1"># Under the active set method, a parameter that becomes zero</span>
@@ -789,14 +807,16 @@
                 <span class="n">offset</span> <span class="o">+=</span> <span class="n">model_offset</span>
 
             <span class="c1"># Create a one-variable model for optimization.</span>
-            <span class="n">model_1var</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="vm">__class__</span><span class="p">(</span>
-                <span class="n">model</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">exog</span><span class="p">[:,</span> <span class="n">k</span><span class="p">],</span> <span class="n">offset</span><span class="o">=</span><span class="n">offset</span><span class="p">,</span> <span class="o">**</span><span class="n">init_args</span><span class="p">)</span>
+            <span class="n">model_1var</span> <span class="o">=</span> <span class="n">_new_model</span><span class="p">(</span>
+                <span class="n">model</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">exog</span><span class="p">[:,</span> <span class="n">k</span><span class="p">],</span> <span class="n">offset</span><span class="o">=</span><span class="n">offset</span><span class="p">,</span>
+                <span class="o">**</span><span class="n">init_args</span><span class="p">)</span>
 
             <span class="c1"># Do the one-dimensional optimization.</span>
             <span class="n">func</span><span class="p">,</span> <span class="n">grad</span><span class="p">,</span> <span class="n">hess</span> <span class="o">=</span> <span class="n">fgh_list</span><span class="p">[</span><span class="n">k</span><span class="p">]</span>
             <span class="n">params</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">=</span> <span class="n">_opt_1d</span><span class="p">(</span>
                 <span class="n">func</span><span class="p">,</span> <span class="n">grad</span><span class="p">,</span> <span class="n">hess</span><span class="p">,</span> <span class="n">model_1var</span><span class="p">,</span> <span class="n">params</span><span class="p">[</span><span class="n">k</span><span class="p">],</span> <span class="n">alpha</span><span class="p">[</span><span class="n">k</span><span class="p">]</span><span class="o">*</span><span class="n">L1_wt</span><span class="p">,</span>
                 <span class="n">tol</span><span class="o">=</span><span class="n">btol</span><span class="p">,</span> <span class="n">check_step</span><span class="o">=</span><span class="n">check_step</span><span class="p">)</span>
+            <span class="n">limited</span> <span class="o">|=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">model_1var</span><span class="p">,</span> <span class="s2">"_step_limited"</span><span class="p">,</span> <span class="kc">False</span><span class="p">)</span>
 
             <span class="c1"># Update the active set</span>
             <span class="k">if</span> <span class="n">itr</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="n">k</span><span class="p">])</span> <span class="o">&lt;</span> <span class="n">zero_tol</span><span class="p">:</span>
@@ -807,7 +827,10 @@
         <span class="n">pchange</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">params</span> <span class="o">-</span> <span class="n">params_save</span><span class="p">))</span>
         <span class="k">if</span> <span class="n">pchange</span> <span class="o">&lt;</span> <span class="n">cnvrg_tol</span><span class="p">:</span>
             <span class="k">if</span> <span class="n">full_sweep</span><span class="p">:</span>
-                <span class="n">converged</span> <span class="o">=</span> <span class="kc">True</span>
+                <span class="c1"># If steps are shortened to stay in the domain, the estimates</span>
+                <span class="c1"># are on its boundary, where coordinate descent can stop short</span>
+                <span class="c1"># of the minimum</span>
+                <span class="n">converged</span> <span class="o">=</span> <span class="ow">not</span> <span class="n">limited</span>
                 <span class="k">break</span>
             <span class="c1"># The parameters that are zero were skipped, so the next sweep</span>
             <span class="c1"># goes through all parameters, and a parameter that does not</span>
@@ -816,6 +839,12 @@
 
     <span class="c1"># Set approximate zero coefficients to be exactly zero</span>
     <span class="n">params</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">params</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">zero_tol</span><span class="p">]</span> <span class="o">=</span> <span class="mi">0</span>
+
+    <span class="c1"># Estimates outside of the domain, possible from start_params outside of</span>
+    <span class="c1"># it, do not minimize the objective function</span>
+    <span class="n">in_domain</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="s2">"_in_domain"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">in_domain</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">in_domain</span><span class="p">(</span><span class="n">params</span><span class="p">):</span>
+        <span class="n">converged</span> <span class="o">=</span> <span class="kc">False</span>
 
     <span class="c1"># itr is the zero-based index of the last sweep that was run;</span>
     <span class="c1"># itr + 1 is the number of sweeps completed.</span>
@@ -1115,8 +1144,8 @@
     <span class="n">cov</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">k_exog</span><span class="p">,</span> <span class="n">k_exog</span><span class="p">))</span>
     <span class="n">init_args</span> <span class="o">=</span> <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">k</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">model</span><span class="o">.</span><span class="n">_init_keys</span><span class="p">}</span>
     <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">ii</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
-        <span class="n">model1</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="vm">__class__</span><span class="p">(</span>
-            <span class="n">model</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">exog</span><span class="p">[:,</span> <span class="n">ii</span><span class="p">],</span> <span class="o">**</span><span class="n">init_args</span><span class="p">)</span>
+        <span class="n">model1</span> <span class="o">=</span> <span class="n">_new_model</span><span class="p">(</span>
+            <span class="n">model</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">exog</span><span class="p">[:,</span> <span class="n">ii</span><span class="p">],</span> <span class="o">**</span><span class="n">init_args</span><span class="p">)</span>
         <span class="n">rslt</span> <span class="o">=</span> <span class="n">model1</span><span class="o">.</span><span class="n">fit</span><span class="p">()</span>
         <span class="n">params</span><span class="p">[</span><span class="n">ii</span><span class="p">]</span> <span class="o">=</span> <span class="n">rslt</span><span class="o">.</span><span class="n">params</span>
         <span class="n">cov</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ix_</span><span class="p">(</span><span class="n">ii</span><span class="p">,</span> <span class="n">ii</span><span class="p">)]</span> <span class="o">=</span> <span class="n">rslt</span><span class="o">.</span><span class="n">normalized_cov_params</span>
@@ -1124,7 +1153,8 @@
         <span class="c1"># Hack: no variables were selected but we need to run fit in</span>
         <span class="c1"># order to get the correct results class.  So just fit a model</span>
         <span class="c1"># with one variable.</span>
-        <span class="n">model1</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="vm">__class__</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">exog</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">],</span> <span class="o">**</span><span class="n">init_args</span><span class="p">)</span>
+        <span class="n">model1</span> <span class="o">=</span> <span class="n">_new_model</span><span class="p">(</span>
+            <span class="n">model</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">exog</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">],</span> <span class="o">**</span><span class="n">init_args</span><span class="p">)</span>
         <span class="n">rslt</span> <span class="o">=</span> <span class="n">model1</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">maxiter</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
 
     <span class="c1"># fit may return a results or a results wrapper; the refit results</span>
@@ -1164,6 +1194,29 @@
     <span class="k">if</span> <span class="n">wrapper</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">refit</span> <span class="o">=</span> <span class="n">wrapper</span><span class="p">(</span><span class="n">refit</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">refit</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_backtrack</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">model</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">grad</span><span class="p">,</span> <span class="n">step</span><span class="p">,</span> <span class="n">L1_wt</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Move from x in the direction in which the penalized function decreases</span>
+
+<span class="sd">    Helper for `_opt_1d` with a `func` that is infinite outside the domain of</span>
+<span class="sd">    the model. The step is halved until the penalized function is smaller</span>
+<span class="sd">    than at `x`. Returns `x` if there is no such step.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">x</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="n">slope</span> <span class="o">=</span> <span class="n">grad</span> <span class="o">+</span> <span class="n">L1_wt</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sign</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">slope</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sign</span><span class="p">(</span><span class="n">grad</span><span class="p">)</span> <span class="o">*</span> <span class="nb">max</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">grad</span><span class="p">)</span> <span class="o">-</span> <span class="n">L1_wt</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">slope</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">x</span>
+    <span class="n">f</span> <span class="o">=</span> <span class="n">func</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">model</span><span class="p">)</span> <span class="o">+</span> <span class="n">L1_wt</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+    <span class="n">h</span> <span class="o">=</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">sign</span><span class="p">(</span><span class="n">slope</span><span class="p">)</span> <span class="o">*</span> <span class="n">step</span>
+    <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">60</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">func</span><span class="p">(</span><span class="n">x</span> <span class="o">+</span> <span class="n">h</span><span class="p">,</span> <span class="n">model</span><span class="p">)</span> <span class="o">+</span> <span class="n">L1_wt</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">x</span> <span class="o">+</span> <span class="n">h</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">f</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">x</span> <span class="o">+</span> <span class="n">h</span>
+        <span class="n">h</span> <span class="o">/=</span> <span class="mi">2</span>
+    <span class="k">return</span> <span class="n">x</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_opt_1d</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">grad</span><span class="p">,</span> <span class="n">hess</span><span class="p">,</span> <span class="n">model</span><span class="p">,</span> <span class="n">start</span><span class="p">,</span> <span class="n">L1_wt</span><span class="p">,</span> <span class="n">tol</span><span class="p">,</span>
@@ -1219,8 +1272,20 @@
     <span class="c1"># uphill step for the actual target function L(x) + L1_wt*abs(x),</span>
     <span class="c1"># then we fall back to a expensive line search.  The line search</span>
     <span class="c1"># is never needed for OLS.</span>
+    <span class="c1">#</span>
+    <span class="c1"># A model with a restricted domain, such as a GLM with the inverse power</span>
+    <span class="c1"># link, has the attribute ``_restricted_domain``. Its loss is taken to be</span>
+    <span class="c1"># infinite outside of the domain, and the steps do not leave it.</span>
 
     <span class="n">x</span> <span class="o">=</span> <span class="n">start</span>
+    <span class="n">restricted</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="s2">"_restricted_domain"</span><span class="p">,</span> <span class="kc">False</span><span class="p">)</span>
+    <span class="n">restricted</span> <span class="o">=</span> <span class="n">restricted</span> <span class="ow">and</span> <span class="n">model</span><span class="o">.</span><span class="n">_in_domain</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="n">x</span><span class="p">])</span>
+    <span class="k">if</span> <span class="n">restricted</span><span class="p">:</span>
+        <span class="n">loss</span> <span class="o">=</span> <span class="n">func</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">func</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="n">model</span><span class="p">):</span>
+            <span class="k">return</span> <span class="n">loss</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="n">model</span><span class="p">)</span> <span class="k">if</span> <span class="n">model</span><span class="o">.</span><span class="n">_in_domain</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="n">z</span><span class="p">])</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
+
     <span class="n">f</span> <span class="o">=</span> <span class="n">func</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">model</span><span class="p">)</span>
     <span class="n">b</span> <span class="o">=</span> <span class="n">grad</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">model</span><span class="p">)</span>
     <span class="n">c</span> <span class="o">=</span> <span class="n">hess</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">model</span><span class="p">)</span>
@@ -1228,6 +1293,9 @@
 
     <span class="c1"># The optimum is achieved by hard thresholding to zero</span>
     <span class="k">if</span> <span class="n">L1_wt</span> <span class="o">&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">d</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">restricted</span> <span class="ow">and</span> <span class="n">func</span><span class="p">(</span><span class="mf">0.</span><span class="p">,</span> <span class="n">model</span><span class="p">)</span> <span class="o">==</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span><span class="p">:</span>
+            <span class="n">model</span><span class="o">.</span><span class="n">_step_limited</span> <span class="o">=</span> <span class="kc">True</span>
+            <span class="k">return</span> <span class="n">_backtrack</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">model</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">x</span><span class="p">),</span> <span class="n">L1_wt</span><span class="p">)</span>
         <span class="k">return</span> <span class="mf">0.</span>
 
     <span class="c1"># x + h is the minimizer of the Q(x) + L1_wt*abs(x)</span>
@@ -1237,6 +1305,10 @@
         <span class="n">h</span> <span class="o">=</span> <span class="o">-</span><span class="p">(</span><span class="n">L1_wt</span> <span class="o">+</span> <span class="n">b</span><span class="p">)</span> <span class="o">/</span> <span class="n">c</span>
     <span class="k">else</span><span class="p">:</span>
         <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+
+    <span class="k">if</span> <span class="n">restricted</span> <span class="ow">and</span> <span class="n">func</span><span class="p">(</span><span class="n">x</span> <span class="o">+</span> <span class="n">h</span><span class="p">,</span> <span class="n">model</span><span class="p">)</span> <span class="o">==</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span><span class="p">:</span>
+        <span class="n">model</span><span class="o">.</span><span class="n">_step_limited</span> <span class="o">=</span> <span class="kc">True</span>
+        <span class="k">return</span> <span class="n">_backtrack</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">model</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">h</span><span class="p">),</span> <span class="n">L1_wt</span><span class="p">)</span>
 
     <span class="c1"># If the new point is not uphill for the target function, take it</span>
     <span class="c1"># and return.  This check is a bit expensive and un-necessary for</span>
@@ -1248,8 +1320,11 @@
         <span class="k">return</span> <span class="n">x</span> <span class="o">+</span> <span class="n">h</span>
 
     <span class="c1"># Fallback for models where the loss is not quadratic</span>
+    <span class="n">brack</span> <span class="o">=</span> <span class="p">(</span><span class="n">x</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="n">x</span><span class="o">+</span><span class="mi">1</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">restricted</span> <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span> <span class="ow">in</span> <span class="p">[</span><span class="n">func</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="n">model</span><span class="p">)</span> <span class="k">for</span> <span class="n">z</span> <span class="ow">in</span> <span class="n">brack</span><span class="p">]:</span>
+        <span class="k">return</span> <span class="n">_backtrack</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">model</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">h</span><span class="p">),</span> <span class="n">L1_wt</span><span class="p">)</span>
     <span class="kn">from</span><span class="w"> </span><span class="nn">scipy.optimize</span><span class="w"> </span><span class="kn">import</span> <span class="n">brent</span>
-    <span class="n">x_opt</span> <span class="o">=</span> <span class="n">brent</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">args</span><span class="o">=</span><span class="p">(</span><span class="n">model</span><span class="p">,),</span> <span class="n">brack</span><span class="o">=</span><span class="p">(</span><span class="n">x</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="n">x</span><span class="o">+</span><span class="mi">1</span><span class="p">),</span> <span class="n">tol</span><span class="o">=</span><span class="n">tol</span><span class="p">)</span>
+    <span class="n">x_opt</span> <span class="o">=</span> <span class="n">brent</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">args</span><span class="o">=</span><span class="p">(</span><span class="n">model</span><span class="p">,),</span> <span class="n">brack</span><span class="o">=</span><span class="n">brack</span><span class="p">,</span> <span class="n">tol</span><span class="o">=</span><span class="n">tol</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">x_opt</span>
 
 
