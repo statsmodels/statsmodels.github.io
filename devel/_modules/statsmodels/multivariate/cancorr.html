@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.multivariate.cancorr &#8212; statsmodels 0.16.0 (+7970)</title>
+    <title>statsmodels.multivariate.cancorr &#8212; statsmodels 0.16.0 (+7982)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+7970)" />
+  <meta name="docsearch:version" content="0.16.0 (+7982)" />
     <meta name="docbuild:last-update" content="Dec 27, 2026"/>
   
     
@@ -563,6 +563,7 @@
 
 <span class="sd">author: Yichuan Liu</span>
 <span class="sd">"""</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">itertools</span><span class="w"> </span><span class="kn">import</span> <span class="n">islice</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -573,7 +574,18 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.base.model</span><span class="w"> </span><span class="kn">import</span> <span class="n">Model</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.formula.formulatools</span><span class="w"> </span><span class="kn">import</span> <span class="n">advance_eval_env</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.iolib</span><span class="w"> </span><span class="kn">import</span> <span class="n">summary2</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.sm_exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">_stacklevel_outside_statsmodels</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._validation</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">array_like</span><span class="p">,</span>
+    <span class="n">bool_like</span><span class="p">,</span>
+    <span class="n">int_like</span><span class="p">,</span>
+    <span class="n">match_by_labels</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.rng_qrng</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_random_state</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.sm_exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">HypothesisTestWarning</span><span class="p">,</span>
+    <span class="n">_stacklevel_outside_statsmodels</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.tools</span><span class="w"> </span><span class="kn">import</span> <span class="n">Bunch</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">.multivariate_ols</span><span class="w"> </span><span class="kn">import</span> <span class="n">_summary_table</span><span class="p">,</span> <span class="n">multivariate_stats</span>
 
@@ -597,13 +609,88 @@
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> is collinear."</span><span class="p">)</span>
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_validate_penalty</span><span class="p">(</span><span class="n">penalty</span><span class="p">):</span>
+    <span class="n">values</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="n">penalty</span><span class="p">,</span> <span class="s2">"penalty"</span><span class="p">,</span> <span class="n">maxdim</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">mindim</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">values</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="n">values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">repeat</span><span class="p">(</span><span class="n">values</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">values</span><span class="o">.</span><span class="n">shape</span> <span class="o">!=</span> <span class="p">(</span><span class="mi">2</span><span class="p">,)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">values</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"penalty must contain two finite nonnegative values"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="nb">tuple</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="k">for</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">values</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_validate_views</span><span class="p">(</span><span class="n">exog</span><span class="p">,</span> <span class="n">endog</span><span class="p">,</span> <span class="n">min_rows</span><span class="p">):</span>
+    <span class="n">x</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="n">exog</span><span class="p">,</span> <span class="s2">"exog"</span><span class="p">,</span> <span class="n">ndim</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+    <span class="n">y</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="n">endog</span><span class="p">,</span> <span class="s2">"endog"</span><span class="p">,</span> <span class="n">ndim</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">x</span><span class="o">.</span><span class="n">ndim</span> <span class="o">!=</span> <span class="mi">2</span> <span class="ow">or</span> <span class="n">y</span><span class="o">.</span><span class="n">ndim</span> <span class="o">!=</span> <span class="mi">2</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">x</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">y</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Views must be nonempty two-dimensional arrays"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">!=</span> <span class="nb">len</span><span class="p">(</span><span class="n">y</span><span class="p">)</span> <span class="ow">or</span> <span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">min_rows</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"Views need matching rows and at least </span><span class="si">{</span><span class="n">min_rows</span><span class="si">}</span><span class="s2"> observations"</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">x</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">y</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">():</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Views must contain only finite values"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_paired_correlations</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">):</span>
+    <span class="n">xc</span><span class="p">,</span> <span class="n">yc</span> <span class="o">=</span> <span class="n">x</span> <span class="o">-</span> <span class="n">x</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="n">y</span> <span class="o">-</span> <span class="n">y</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+    <span class="n">denominator</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">xc</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">yc</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">denominator</span> <span class="o">==</span> <span class="mi">0</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"Correlation requires at least two nonconstant score observations"</span>
+        <span class="p">)</span>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">xc</span> <span class="o">*</span> <span class="n">yc</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span> <span class="o">/</span> <span class="n">denominator</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_permutation_cca_basis</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Full orthonormal canonical bases, including unequal-view complements."""</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="n">x</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="n">y</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"Inference requires more observations than the sum of view dimensions; "</span>
+            <span class="s2">"use fewer variables or more independent observations"</span>
+        <span class="p">)</span>
+    <span class="n">bases</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="k">for</span> <span class="n">z</span> <span class="ow">in</span> <span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">):</span>
+        <span class="n">centered</span> <span class="o">=</span> <span class="n">z</span> <span class="o">-</span> <span class="n">z</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+        <span class="n">scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">centered</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+        <span class="n">u</span><span class="p">,</span> <span class="n">s</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">svd</span><span class="p">(</span><span class="n">centered</span> <span class="o">/</span> <span class="n">scale</span><span class="p">,</span> <span class="n">full_matrices</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">s</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="n">s</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">*</span> <span class="nb">max</span><span class="p">(</span><span class="n">z</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span> <span class="ow">or</span> <span class="n">s</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Inference views must have full column rank"</span><span class="p">)</span>
+        <span class="n">bases</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">u</span><span class="p">)</span>
+    <span class="n">left</span><span class="p">,</span> <span class="n">roots</span><span class="p">,</span> <span class="n">right</span> <span class="o">=</span> <span class="n">svd</span><span class="p">(</span><span class="n">bases</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">bases</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">full_matrices</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">bases</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">@</span> <span class="n">left</span><span class="p">,</span> <span class="n">bases</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">@</span> <span class="n">right</span><span class="o">.</span><span class="n">T</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">roots</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_log_wilks</span><span class="p">(</span><span class="n">roots</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Negative log Wilks lambda, stable for small roots and perfect links."""</span>
+    <span class="n">roots</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">roots</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="c1"># SVD roundoff must not break ties between numerically perfect links.</span>
+    <span class="n">roots</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">roots</span> <span class="o">&lt;=</span> <span class="mi">10</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">roots</span><span class="p">)</span>
+    <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+        <span class="k">return</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">log1p</span><span class="p">(</span><span class="o">-</span><span class="n">roots</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="n">axis</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_permutation_cca_distribution</span><span class="p">(</span><span class="n">u</span><span class="p">,</span> <span class="n">v</span><span class="p">,</span> <span class="n">permutations</span><span class="p">,</span> <span class="n">n_tests</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Re-estimate each canonical tail after a paired-row permutation."""</span>
+    <span class="n">values</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="n">iterator</span> <span class="o">=</span> <span class="nb">iter</span><span class="p">(</span><span class="n">permutations</span><span class="p">)</span>
+    <span class="k">while</span> <span class="n">indices</span> <span class="o">:=</span> <span class="nb">list</span><span class="p">(</span><span class="n">islice</span><span class="p">(</span><span class="n">iterator</span><span class="p">,</span> <span class="mi">64</span><span class="p">)):</span>
+        <span class="n">cross</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">swapaxes</span><span class="p">(</span><span class="n">u</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">indices</span><span class="p">)],</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span> <span class="o">@</span> <span class="n">v</span>
+        <span class="n">values</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">column_stack</span><span class="p">([</span>
+            <span class="n">_log_wilks</span><span class="p">(</span><span class="n">svd</span><span class="p">(</span><span class="n">cross</span><span class="p">[:,</span> <span class="n">k</span><span class="p">:,</span> <span class="n">k</span><span class="p">:],</span> <span class="n">compute_uv</span><span class="o">=</span><span class="kc">False</span><span class="p">),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n_tests</span><span class="p">)</span>
+        <span class="p">]))</span>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">vstack</span><span class="p">(</span><span class="n">values</span><span class="p">)</span>
+
+
 <div class="viewcode-block" id="CanCorr">
 <a class="viewcode-back" href="../../../generated/statsmodels.multivariate.cancorr.CanCorr.html#statsmodels.multivariate.cancorr.CanCorr">[docs]</a>
 <span class="k">class</span><span class="w"> </span><span class="nc">CanCorr</span><span class="p">(</span><span class="n">Model</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""</span>
-<span class="sd">    Canonical correlation analysis using singular value decomposition</span>
+<span class="sd">    Canonical correlation analysis using singular value decomposition.</span>
 
-<span class="sd">    For matrices exog=x and endog=y, with their column means removed, find</span>
+<span class="sd">    In ordinary CCA, for matrices exog=x and endog=y with column means removed,</span>
+<span class="sd">    find</span>
 <span class="sd">    projections x_cancoef and y_cancoef such that:</span>
 
 <span class="sd">        x1 = x * x_cancoef, x1' * x1 is identity matrix</span>
@@ -633,6 +720,9 @@
 <span class="sd">           data. Before, singular values of the demeaned data were compared</span>
 <span class="sd">           with tolerance, so that collinear data with large values could</span>
 <span class="sd">           pass, with wrong results, and data with small values could fail.</span>
+
+<span class="sd">        With a positive penalty, tolerance instead determines the numerical</span>
+<span class="sd">        rank relative to the largest singular value of the preprocessed view.</span>
 <span class="sd">    missing : {"none", "drop", "raise"}, optional</span>
 <span class="sd">        Available options are 'none', 'drop', and 'raise'. If 'none', no nan</span>
 <span class="sd">        checking is done. If 'drop', any observations with nans are dropped.</span>
@@ -641,6 +731,20 @@
 <span class="sd">        Indicates whether the RHS includes a user-supplied constant. If True,</span>
 <span class="sd">        a constant is assumed. If False, no constant is checked for. If</span>
 <span class="sd">        None, the code checks for a constant.</span>
+<span class="sd">    penalty : float or pair of float, optional</span>
+<span class="sd">        Nonnegative trace-relative ridge penalties for exog and endog,</span>
+<span class="sd">        respectively. A scalar applies to both views. The default is zero.</span>
+<span class="sd">        The covariance penalty is ``penalty * trace(S) / n_features``, where</span>
+<span class="sd">        S is the sample covariance after training preprocessing. Positive</span>
+<span class="sd">        penalties allow collinear views and more variables than observations.</span>
+
+<span class="sd">        .. versionadded:: 0.16.0</span>
+<span class="sd">    standardize : bool, optional</span>
+<span class="sd">        Divide each view by its training sample standard deviations before</span>
+<span class="sd">        fitting. The default is False. Constant columns have scale one;</span>
+<span class="sd">        an unpenalized view must still have full column rank.</span>
+
+<span class="sd">        .. versionadded:: 0.16.0</span>
 <span class="sd">    **kwargs</span>
 <span class="sd">        Extra arguments that are used to set model properties when using the</span>
 <span class="sd">        formula interface.</span>
@@ -652,23 +756,69 @@
 <span class="sd">    exog : ndarray</span>
 <span class="sd">        See Parameters.</span>
 <span class="sd">    cancorr : ndarray</span>
-<span class="sd">        The k canonical correlations, largest first, where k is the smaller</span>
-<span class="sd">        of the numbers of endog and exog variables.</span>
+<span class="sd">        Pearson correlations of the training score pairs. In ordinary CCA,</span>
+<span class="sd">        these decrease and there are min(k_endog, k_exog) pairs. Penalized</span>
+<span class="sd">        fits retain the smaller numerical rank of the two training views;</span>
+<span class="sd">        pairs are ordered by penalized_roots, so their Pearson correlations</span>
+<span class="sd">        need not decrease.</span>
 <span class="sd">    y_cancoef : ndarray</span>
 <span class="sd">        The canonical coefficients for endog, k_endog by k.</span>
 <span class="sd">    x_cancoef : ndarray</span>
 <span class="sd">        The canonical coefficients for exog, k_exog by k.</span>
+<span class="sd">    penalized_roots : ndarray</span>
+<span class="sd">        Singular values of the penalized CCA problem, in decreasing order.</span>
+<span class="sd">        They coincide with cancorr for the default unpenalized fit.</span>
+<span class="sd">    penalty : tuple of float</span>
+<span class="sd">        Trace-relative penalties for exog and endog.</span>
+<span class="sd">    standardize : bool</span>
+<span class="sd">        Whether training sample standard deviations are used.</span>
+<span class="sd">    x_mean, y_mean : ndarray</span>
+<span class="sd">        Column means estimated on the fitting observations.</span>
+<span class="sd">    x_scale, y_scale : ndarray</span>
+<span class="sd">        Training standard deviations, or ones without standardization.</span>
+<span class="sd">    lambda_x, lambda_y : float</span>
+<span class="sd">        Absolute covariance penalties after trace scaling.</span>
+
+<span class="sd">    See Also</span>
+<span class="sd">    --------</span>
+<span class="sd">    select_cancorr_penalty : Select ridge penalties using training folds.</span>
+
+<span class="sd">    Notes</span>
+<span class="sd">    -----</span>
+<span class="sd">    Ridge fitting uses covariance matrices Sxx + lambda_x I and</span>
+<span class="sd">    Syy + lambda_y I. The coefficients have unit penalized sum of squares;</span>
+<span class="sd">    their unpenalized score covariance is not an identity matrix. Penalized</span>
+<span class="sd">    objective values and Pearson score correlations are stored separately.</span>
+<span class="sd">    The classical F approximation in corr_test is unavailable with a</span>
+<span class="sd">    positive penalty. See [4]_ for canonical ridge analysis.</span>
 
 <span class="sd">    References</span>
 <span class="sd">    ----------</span>
 <span class="sd">    .. [1] http://numerical.recipes/whp/notes/CanonCorrBySVD.pdf</span>
 <span class="sd">    .. [2] http://www.csun.edu/~ata20315/psy524/docs/Psy524%20Lecture%208%20CC.pdf</span>
 <span class="sd">    .. [3] http://www.mathematica-journal.com/2014/06/canonical-correlation-analysis/</span>
+<span class="sd">    .. [4] Vinod, H. D. (1976). Canonical ridge and econometrics of joint</span>
+<span class="sd">       production. Journal of Econometrics, 4(2), 147-166.</span>
+<span class="sd">       doi:10.1016/0304-4076(76)90010-5.</span>
+
+<span class="sd">    Examples</span>
+<span class="sd">    --------</span>
+<span class="sd">    Fit a penalized model with more exog variables than observations:</span>
+
+<span class="sd">    &gt;&gt;&gt; rng = np.random.default_rng(123)</span>
+<span class="sd">    &gt;&gt;&gt; x = rng.normal(size=(20, 30))</span>
+<span class="sd">    &gt;&gt;&gt; y = rng.normal(size=(20, 5))</span>
+<span class="sd">    &gt;&gt;&gt; model = CanCorr(y, x, penalty=(0.1, 1))</span>
+<span class="sd">    &gt;&gt;&gt; model.cancorr.shape</span>
+<span class="sd">    (5,)</span>
 <span class="sd">    """</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
-        <span class="bp">self</span><span class="p">,</span> <span class="n">endog</span><span class="p">,</span> <span class="n">exog</span><span class="p">,</span> <span class="n">tolerance</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span> <span class="n">missing</span><span class="o">=</span><span class="s2">"none"</span><span class="p">,</span> <span class="n">hasconst</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">endog</span><span class="p">,</span> <span class="n">exog</span><span class="p">,</span> <span class="n">tolerance</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span> <span class="n">missing</span><span class="o">=</span><span class="s2">"none"</span><span class="p">,</span> <span class="n">hasconst</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span> <span class="n">penalty</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">standardize</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span>
     <span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">penalty</span> <span class="o">=</span> <span class="n">_validate_penalty</span><span class="p">(</span><span class="n">penalty</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">standardize</span> <span class="o">=</span> <span class="n">bool_like</span><span class="p">(</span><span class="n">standardize</span><span class="p">,</span> <span class="s2">"standardize"</span><span class="p">,</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
         <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="n">endog</span><span class="p">,</span> <span class="n">exog</span><span class="p">,</span> <span class="n">missing</span><span class="o">=</span><span class="n">missing</span><span class="p">,</span> <span class="n">hasconst</span><span class="o">=</span><span class="n">hasconst</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
             <span class="c1"># a single endog variable is stored as a 1-d array</span>
@@ -678,7 +828,103 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">cancorr</span> <span class="o">=</span> <span class="kc">None</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">x_cancoef</span> <span class="o">=</span> <span class="kc">None</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">y_cancoef</span> <span class="o">=</span> <span class="kc">None</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_fit</span><span class="p">(</span><span class="n">tolerance</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_init_keys</span><span class="o">.</span><span class="n">extend</span><span class="p">([</span><span class="s2">"penalty"</span><span class="p">,</span> <span class="s2">"standardize"</span><span class="p">])</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">x_mean</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">y_mean</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">x_scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">y_scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">lambda_x</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">lambda_y</span> <span class="o">=</span> <span class="mf">0.0</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">penalty</span> <span class="o">==</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">standardize</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_fit</span><span class="p">(</span><span class="n">tolerance</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">penalized_roots</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">cancorr</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_fit_ridge</span><span class="p">(</span><span class="n">tolerance</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_fit_ridge</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">tolerance</span><span class="p">):</span>
+        <span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="o">=</span> <span class="n">_validate_views</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">min_rows</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+        <span class="n">xc</span><span class="p">,</span> <span class="n">yc</span> <span class="o">=</span> <span class="n">x</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">x_mean</span><span class="p">,</span> <span class="n">y</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">y_mean</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">standardize</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">x_scale</span> <span class="o">=</span> <span class="n">xc</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">ddof</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">y_scale</span> <span class="o">=</span> <span class="n">yc</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">ddof</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">x_scale</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">x_scale</span> <span class="o">==</span> <span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="mi">1</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">y_scale</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">y_scale</span> <span class="o">==</span> <span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="mi">1</span>
+        <span class="n">xc</span><span class="p">,</span> <span class="n">yc</span> <span class="o">=</span> <span class="n">xc</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">x_scale</span><span class="p">,</span> <span class="n">yc</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">y_scale</span>
+        <span class="n">n_minus_one</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">factors</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="n">alpha</span><span class="p">,</span> <span class="n">name</span><span class="p">):</span>
+            <span class="n">u</span><span class="p">,</span> <span class="n">s</span><span class="p">,</span> <span class="n">vt</span> <span class="o">=</span> <span class="n">svd</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="n">full_matrices</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+            <span class="n">threshold</span> <span class="o">=</span> <span class="n">s</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">*</span> <span class="nb">max</span><span class="p">(</span><span class="n">tolerance</span><span class="p">,</span> <span class="nb">max</span><span class="p">(</span><span class="n">z</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">alpha</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="n">_check_collinear</span><span class="p">(</span><span class="n">z</span><span class="p">,</span> <span class="n">tolerance</span><span class="p">,</span> <span class="n">name</span><span class="p">)</span>
+                <span class="n">rank</span> <span class="o">=</span> <span class="n">z</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">rank</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">s</span> <span class="o">&gt;</span> <span class="n">threshold</span><span class="p">))</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">rank</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Each view must have nonzero numerical rank"</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">alpha</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">rank</span> <span class="o">&lt;</span> <span class="n">z</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]:</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"A view with zero penalty must have full column rank"</span><span class="p">)</span>
+            <span class="n">lam</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">alpha</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">s</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span> <span class="o">/</span> <span class="n">n_minus_one</span> <span class="o">/</span> <span class="n">z</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">lam</span> <span class="o">*</span> <span class="n">n_minus_one</span><span class="p">):</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"The covariance penalty is too large"</span><span class="p">)</span>
+            <span class="n">s</span><span class="p">,</span> <span class="n">u</span><span class="p">,</span> <span class="n">vt</span> <span class="o">=</span> <span class="n">s</span><span class="p">[:</span><span class="n">rank</span><span class="p">],</span> <span class="n">u</span><span class="p">[:,</span> <span class="p">:</span><span class="n">rank</span><span class="p">],</span> <span class="n">vt</span><span class="p">[:</span><span class="n">rank</span><span class="p">]</span>
+            <span class="n">denominator</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">s</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">+</span> <span class="n">n_minus_one</span> <span class="o">*</span> <span class="n">lam</span><span class="p">)</span>
+            <span class="k">return</span> <span class="n">u</span><span class="p">,</span> <span class="n">s</span> <span class="o">/</span> <span class="n">denominator</span><span class="p">,</span> <span class="n">vt</span><span class="o">.</span><span class="n">T</span> <span class="o">/</span> <span class="n">denominator</span><span class="p">,</span> <span class="n">lam</span>
+
+        <span class="n">ux</span><span class="p">,</span> <span class="n">fx</span><span class="p">,</span> <span class="n">wx</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">lambda_x</span> <span class="o">=</span> <span class="n">factors</span><span class="p">(</span><span class="n">xc</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">penalty</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="s2">"exog"</span><span class="p">)</span>
+        <span class="n">uy</span><span class="p">,</span> <span class="n">fy</span><span class="p">,</span> <span class="n">wy</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">lambda_y</span> <span class="o">=</span> <span class="n">factors</span><span class="p">(</span><span class="n">yc</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">penalty</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="s2">"endog"</span><span class="p">)</span>
+        <span class="n">left</span><span class="p">,</span> <span class="n">roots</span><span class="p">,</span> <span class="n">right</span> <span class="o">=</span> <span class="n">svd</span><span class="p">(</span>
+            <span class="n">fx</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="p">(</span><span class="n">ux</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">uy</span><span class="p">)</span> <span class="o">*</span> <span class="n">fy</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:],</span> <span class="n">full_matrices</span><span class="o">=</span><span class="kc">False</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">x_cancoef</span> <span class="o">=</span> <span class="p">(</span><span class="n">wx</span> <span class="o">@</span> <span class="n">left</span><span class="p">)</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">x_scale</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">y_cancoef</span> <span class="o">=</span> <span class="p">(</span><span class="n">wy</span> <span class="o">@</span> <span class="n">right</span><span class="o">.</span><span class="n">T</span><span class="p">)</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">y_scale</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">penalized_roots</span> <span class="o">=</span> <span class="n">roots</span>
+        <span class="n">u</span><span class="p">,</span> <span class="n">v</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">transform</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">cancorr</span> <span class="o">=</span> <span class="n">_paired_correlations</span><span class="p">(</span><span class="n">u</span><span class="p">,</span> <span class="n">v</span><span class="p">)</span>
+
+<div class="viewcode-block" id="CanCorr.transform">
+<a class="viewcode-back" href="../../../generated/statsmodels.multivariate.cancorr.CanCorr.transform.html#statsmodels.multivariate.cancorr.CanCorr.transform">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">transform</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">exog</span><span class="p">,</span> <span class="n">endog</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Project paired observations using the fitted training preprocessing.</span>
+
+<span class="sd">        .. versionadded:: 0.16.0</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        exog : array_like</span>
+<span class="sd">            New exog observations, with the training feature count.</span>
+<span class="sd">        endog : array_like</span>
+<span class="sd">            Paired new endog observations, with the training feature count.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        x_scores : ndarray</span>
+<span class="sd">            Canonical scores for exog.</span>
+<span class="sd">        y_scores : ndarray</span>
+<span class="sd">            Canonical scores for endog, in the training component order.</span>
+
+<span class="sd">        See Also</span>
+<span class="sd">        --------</span>
+<span class="sd">        CanCorr : Fit the training projections.</span>
+
+<span class="sd">        Examples</span>
+<span class="sd">        --------</span>
+<span class="sd">        &gt;&gt;&gt; rng = np.random.default_rng(123)</span>
+<span class="sd">        &gt;&gt;&gt; model = CanCorr(rng.normal(size=(20, 2)),</span>
+<span class="sd">        ...                 rng.normal(size=(20, 4)), penalty=1)</span>
+<span class="sd">        &gt;&gt;&gt; u, v = model.transform(np.zeros((1, 4)), np.zeros((1, 2)))</span>
+<span class="sd">        &gt;&gt;&gt; u.shape, v.shape</span>
+<span class="sd">        ((1, 2), (1, 2))</span>
+<span class="sd">        """</span>
+        <span class="n">m</span> <span class="o">=</span> <span class="n">match_by_labels</span><span class="p">(</span><span class="n">exog</span><span class="p">,</span> <span class="n">endog</span><span class="p">,</span> <span class="n">names</span><span class="o">=</span><span class="p">[</span><span class="s2">"exog"</span><span class="p">,</span> <span class="s2">"endog"</span><span class="p">],</span> <span class="n">func</span><span class="o">=</span><span class="s2">"CanCorr.transform"</span><span class="p">)</span>
+        <span class="n">exog</span><span class="p">,</span> <span class="n">endog</span> <span class="o">=</span> <span class="n">m</span><span class="o">.</span><span class="n">arrays</span>
+        <span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="o">=</span> <span class="n">_validate_views</span><span class="p">(</span><span class="n">exog</span><span class="p">,</span> <span class="n">endog</span><span class="p">,</span> <span class="n">min_rows</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">x</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="ow">or</span> <span class="n">y</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Feature counts must match the training views"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="p">(</span>
+            <span class="p">(</span><span class="n">x</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">x_mean</span><span class="p">)</span> <span class="o">@</span> <span class="bp">self</span><span class="o">.</span><span class="n">x_cancoef</span><span class="p">,</span>
+            <span class="p">(</span><span class="n">y</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">y_mean</span><span class="p">)</span> <span class="o">@</span> <span class="bp">self</span><span class="o">.</span><span class="n">y_cancoef</span><span class="p">,</span>
+        <span class="p">)</span></div>
+
 
 <div class="viewcode-block" id="CanCorr.from_formula">
 <a class="viewcode-back" href="../../../generated/statsmodels.multivariate.cancorr.CanCorr.from_formula.html#statsmodels.multivariate.cancorr.CanCorr.from_formula">[docs]</a>
@@ -773,6 +1019,138 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">x_cancoef</span> <span class="o">=</span> <span class="n">vx_ds</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">u</span><span class="p">[:,</span> <span class="p">:</span><span class="n">k</span><span class="p">])</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">y_cancoef</span> <span class="o">=</span> <span class="n">vy_ds</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">v</span><span class="o">.</span><span class="n">T</span><span class="p">[:,</span> <span class="p">:</span><span class="n">k</span><span class="p">])</span>
 
+<div class="viewcode-block" id="CanCorr.permutation_test">
+<a class="viewcode-back" href="../../../generated/statsmodels.multivariate.cancorr.CanCorr.permutation_test.html#statsmodels.multivariate.cancorr.CanCorr.permutation_test">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">permutation_test</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">n_components</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+                         <span class="n">n_resamples</span><span class="o">=</span><span class="mi">999</span><span class="p">,</span> <span class="n">rng</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Test ordered canonical rank hypotheses using permutations.</span>
+
+<span class="sd">        .. versionadded:: 0.16.0</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        n_components : int, optional</span>
+<span class="sd">            Number of leading ordered hypotheses to report. Defaults to all</span>
+<span class="sd">            canonical correlations. All original view dimensions are retained</span>
+<span class="sd">            in each tail calculation, even when fewer hypotheses are reported.</span>
+<span class="sd">        n_resamples : int, optional</span>
+<span class="sd">            Number of random row permutations, excluding the observed</span>
+<span class="sd">            arrangement. The default is 999. Minimum possible p-value is</span>
+<span class="sd">            ``1 / (n_resamples + 1)``.</span>
+<span class="sd">        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional</span>
+<span class="sd">            Entropy for permutations. Global NumPy state is not used.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        CanCorrRankTestResults</span>
+<span class="sd">            Ordered rank tests, raw and closure-adjusted p-values, and the</span>
+<span class="sd">            permutation null statistics.</span>
+
+<span class="sd">        Raises</span>
+<span class="sd">        ------</span>
+<span class="sd">        NotImplementedError</span>
+<span class="sd">            If either fitted ridge penalty is positive. This method tests</span>
+<span class="sd">            ordinary CCA only.</span>
+
+<span class="sd">        Warns</span>
+<span class="sd">        -----</span>
+<span class="sd">        HypothesisTestWarning</span>
+<span class="sd">            If more than one ordered correlation is tested. Later rank-null</span>
+<span class="sd">            tests have no general finite-sample level guarantee. No universal</span>
+<span class="sd">            safe sample-size cutoff is established for this procedure.</span>
+
+<span class="sd">        See Also</span>
+<span class="sd">        --------</span>
+<span class="sd">        corr_test : Wilks' lambda tests using Rao's F approximation.</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        Tests ``H_k: rho_k = ... = rho_m = 0``, allowing the preceding</span>
+<span class="sd">        correlations to be nonzero. Uses the stepwise ordinary-CCA procedure</span>
+<span class="sd">        of Winkler et al. [1]_, negative log Wilks lambda, and closed testing</span>
+<span class="sd">        (cumulative maximum of raw p-values). Full canonical bases preserve</span>
+<span class="sd">        complementary dimensions when view dimensions differ. Complements</span>
+<span class="sd">        are orthogonal in score space, equivalent to applying the procedure</span>
+<span class="sd">        after separate within-view whitening; a raw-feature Euclidean</span>
+<span class="sd">        coefficient complement can give different permutation statistics.</span>
+
+<span class="sd">        This method tests ordinary CCA only and rejects a positive penalty.</span>
+<span class="sd">        For ridge, learn projections on separate training observations, apply</span>
+<span class="sd">        ``transform`` to independent inference observations, and fit an</span>
+<span class="sd">        unpenalized CanCorr to those scores before calling this method.</span>
+<span class="sd">        Its rank hypotheses then concern the retained projected spaces.</span>
+
+<span class="sd">        Requires independent, identically distributed paired rows and full</span>
+<span class="sd">        inference column rank, with n greater than the sum of dimensions.</span>
+<span class="sd">        No nuisance regressors, repeated-measures blocks, or clustered-row</span>
+<span class="sd">        adjustments are implemented. The global independence null permits</span>
+<span class="sd">        an exact randomization argument. Later rank-null tests use estimated</span>
+<span class="sd">        canonical coordinates and have no general finite-sample exactness</span>
+<span class="sd">        guarantee here; small samples and strong preceding roots require</span>
+<span class="sd">        calibration. Zero covariance implies independence for jointly Gaussian views,</span>
+<span class="sd">        but not for arbitrary distributions. Do not interpret these tests as</span>
+<span class="sd">        distribution-free tests of zero Pearson correlation. Roots within ten</span>
+<span class="sd">        machine epsilons of one are treated as perfect links when computing the</span>
+<span class="sd">        statistic, so numerical roundoff does not break permutation ties.</span>
+
+<span class="sd">        References</span>
+<span class="sd">        ----------</span>
+<span class="sd">        .. [1] Winkler AM, Renaud O, Smith SM, Nichols TE (2020).</span>
+<span class="sd">           Permutation inference for canonical correlation analysis.</span>
+<span class="sd">           NeuroImage 220, 117065. doi:10.1016/j.neuroimage.2020.117065.</span>
+
+<span class="sd">        Examples</span>
+<span class="sd">        --------</span>
+<span class="sd">        &gt;&gt;&gt; generator = np.random.default_rng(42)</span>
+<span class="sd">        &gt;&gt;&gt; x = generator.normal(size=(40, 2))</span>
+<span class="sd">        &gt;&gt;&gt; y = x[:, :1] + generator.normal(size=(40, 1))</span>
+<span class="sd">        &gt;&gt;&gt; result = CanCorr(y, x).permutation_test(n_resamples=99, rng=3)</span>
+<span class="sd">        &gt;&gt;&gt; result.pvalues.shape</span>
+<span class="sd">        (1,)</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">penalty</span> <span class="o">!=</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span>
+                <span class="s2">"Permutation rank tests are available for ordinary CCA only. "</span>
+                <span class="s2">"For ridge, fit an unpenalized CanCorr on independent "</span>
+                <span class="s2">"held-out scores obtained with transform."</span>
+            <span class="p">)</span>
+        <span class="n">n_resamples</span> <span class="o">=</span> <span class="n">int_like</span><span class="p">(</span><span class="n">n_resamples</span><span class="p">,</span> <span class="s2">"n_resamples"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">n_resamples</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"n_resamples must be a positive integer"</span><span class="p">)</span>
+        <span class="n">x</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span> <span class="s2">"exog"</span><span class="p">,</span> <span class="n">ndim</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+        <span class="n">y</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="s2">"endog"</span><span class="p">,</span> <span class="n">ndim</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+        <span class="n">n_components</span> <span class="o">=</span> <span class="n">int_like</span><span class="p">(</span><span class="n">n_components</span><span class="p">,</span> <span class="s2">"n_components"</span><span class="p">,</span> <span class="n">optional</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">n_components</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">n_components</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">y</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="mi">1</span> <span class="o">&lt;=</span> <span class="n">n_components</span> <span class="o">&lt;=</span> <span class="nb">min</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">y</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"n_components must be between 1 and the number "</span>
+                             <span class="s2">"of canonical correlations"</span><span class="p">)</span>
+        <span class="n">u</span><span class="p">,</span> <span class="n">v</span><span class="p">,</span> <span class="n">roots</span> <span class="o">=</span> <span class="n">_permutation_cca_basis</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">n_components</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+                <span class="s2">"Later canonical rank permutation tests have no general "</span>
+                <span class="s2">"finite-sample level guarantee; small samples and strong "</span>
+                <span class="s2">"preceding correlations can inflate false positives "</span>
+                <span class="sa">f</span><span class="s2">"(n=</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span><span class="si">}</span><span class="s2">, p=</span><span class="si">{</span><span class="n">x</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="si">}</span><span class="s2">, q=</span><span class="si">{</span><span class="n">y</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="si">}</span><span class="s2">). "</span>
+                <span class="s2">"No universal safe sample-size cutoff is established."</span><span class="p">,</span>
+                <span class="n">HypothesisTestWarning</span><span class="p">,</span>
+                <span class="n">stacklevel</span><span class="o">=</span><span class="n">_stacklevel_outside_statsmodels</span><span class="p">(),</span>
+            <span class="p">)</span>
+        <span class="c1"># Use the same numerical path as a permuted identity. Near unit roots,</span>
+        <span class="c1"># log Wilks amplifies rounding between the first and repeated SVDs.</span>
+        <span class="n">observed</span> <span class="o">=</span> <span class="n">_permutation_cca_distribution</span><span class="p">(</span>
+            <span class="n">u</span><span class="p">,</span> <span class="n">v</span><span class="p">,</span> <span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">))],</span> <span class="n">n_components</span>
+        <span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="n">generator</span> <span class="o">=</span> <span class="n">check_random_state</span><span class="p">(</span><span class="n">rng</span><span class="p">)</span>
+        <span class="n">permutations</span> <span class="o">=</span> <span class="p">(</span><span class="n">generator</span><span class="o">.</span><span class="n">permutation</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">))</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n_resamples</span><span class="p">))</span>
+        <span class="n">null</span> <span class="o">=</span> <span class="n">_permutation_cca_distribution</span><span class="p">(</span><span class="n">u</span><span class="p">,</span> <span class="n">v</span><span class="p">,</span> <span class="n">permutations</span><span class="p">,</span> <span class="n">n_components</span><span class="p">)</span>
+        <span class="n">exceed</span> <span class="o">=</span> <span class="p">(</span><span class="n">null</span> <span class="o">&gt;=</span> <span class="n">observed</span><span class="p">)</span> <span class="o">|</span> <span class="n">np</span><span class="o">.</span><span class="n">isclose</span><span class="p">(</span><span class="n">null</span><span class="p">,</span> <span class="n">observed</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-14</span><span class="p">)</span>
+        <span class="n">raw</span> <span class="o">=</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">exceed</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span> <span class="o">/</span> <span class="p">(</span><span class="n">n_resamples</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">CanCorrRankTestResults</span><span class="p">(</span>
+            <span class="n">roots</span><span class="p">[:</span><span class="n">n_components</span><span class="p">],</span> <span class="n">observed</span><span class="p">,</span> <span class="n">raw</span><span class="p">,</span> <span class="n">null</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+        <span class="p">)</span></div>
+
+
 <div class="viewcode-block" id="CanCorr.corr_test">
 <a class="viewcode-back" href="../../../generated/statsmodels.multivariate.cancorr.CanCorr.corr_test.html#statsmodels.multivariate.cancorr.CanCorr.corr_test">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="nf">corr_test</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
@@ -782,7 +1160,8 @@
 <span class="sd">        Perform multivariate statistical tests of the hypothesis that</span>
 <span class="sd">        there is no canonical correlation between endog and exog.</span>
 <span class="sd">        For each canonical correlation, testing its significance based on</span>
-<span class="sd">        Wilks' lambda.</span>
+<span class="sd">        Wilks' lambda. This approximation is only available when both</span>
+<span class="sd">        penalties are zero.</span>
 
 <span class="sd">        .. versionchanged:: 0.16.0</span>
 <span class="sd">           The F approximations of the tests of the individual canonical</span>
@@ -796,6 +1175,10 @@
 <span class="sd">        CanCorrTestResults</span>
 <span class="sd">            Instance holding the canonical correlation test results.</span>
 <span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">penalty</span> <span class="o">!=</span> <span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span>
+                <span class="s2">"The classical F approximation is not available for regularized fits"</span>
+            <span class="p">)</span>
         <span class="n">nobs</span><span class="p">,</span> <span class="n">k_yvar</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="o">.</span><span class="n">shape</span>
         <span class="n">nobs</span><span class="p">,</span> <span class="n">k_xvar</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="o">.</span><span class="n">shape</span>
         <span class="n">eigenvals</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">power</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">cancorr</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
@@ -845,6 +1228,269 @@
                                       <span class="n">k_yvar</span><span class="p">,</span> <span class="n">k_xvar</span><span class="p">,</span> <span class="n">nobs</span> <span class="o">-</span> <span class="n">k_xvar</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">CanCorrTestResults</span><span class="p">(</span><span class="n">stats</span><span class="p">,</span> <span class="n">stats_mv</span><span class="p">)</span></div>
 </div>
+
+
+
+<div class="viewcode-block" id="CanCorrRankTestResults">
+<a class="viewcode-back" href="../../../generated/statsmodels.multivariate.cancorr.CanCorrRankTestResults.html#statsmodels.multivariate.cancorr.CanCorrRankTestResults">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">CanCorrRankTestResults</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Ordered canonical rank test results.</span>
+
+<span class="sd">    .. versionadded:: 0.16.0</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    cancorr : ndarray</span>
+<span class="sd">        Ordered ordinary canonical correlations of the inference views.</span>
+<span class="sd">    statistic : ndarray</span>
+<span class="sd">        Negative log Wilks lambda.</span>
+<span class="sd">    pvalues_raw : ndarray</span>
+<span class="sd">        Unadjusted plus-one Monte Carlo p-values. The additional count prevents</span>
+<span class="sd">        zero permutation p-values.</span>
+<span class="sd">    null_distribution : ndarray</span>
+<span class="sd">        Reference statistics, with shape (n_resamples, n_components).</span>
+<span class="sd">    nobs : int</span>
+<span class="sd">        Number of inference observations.</span>
+
+<span class="sd">    Attributes</span>
+<span class="sd">    ----------</span>
+<span class="sd">    cancorr, statistic, pvalues_raw, null_distribution : ndarray</span>
+<span class="sd">        See Parameters.</span>
+<span class="sd">    pvalues : ndarray</span>
+<span class="sd">        Closure-adjusted p-values, the cumulative maximum of pvalues_raw.</span>
+<span class="sd">    nobs : int</span>
+<span class="sd">        Number of inference observations.</span>
+<span class="sd">    n_resamples : int</span>
+<span class="sd">        Number of random reference draws.</span>
+<span class="sd">    stats : DataFrame</span>
+<span class="sd">        Correlations, observed statistics, and both sets of p-values.</span>
+<span class="sd">        One-based row k tests rank &lt;= k-1.</span>
+
+<span class="sd">    See Also</span>
+<span class="sd">    --------</span>
+<span class="sd">    CanCorr.permutation_test : Calculate these rank tests.</span>
+
+<span class="sd">    Notes</span>
+<span class="sd">    -----</span>
+<span class="sd">    Rows are ordered hypotheses, not tests of isolated score pairs. A rejection</span>
+<span class="sd">    in row k supports at least k nonzero population canonical correlations.</span>
+<span class="sd">    See `CanCorr.permutation_test` for assumptions and finite-sample limitations.</span>
+
+<span class="sd">    Examples</span>
+<span class="sd">    --------</span>
+<span class="sd">    &gt;&gt;&gt; generator = np.random.default_rng(42)</span>
+<span class="sd">    &gt;&gt;&gt; x = generator.normal(size=(40, 2))</span>
+<span class="sd">    &gt;&gt;&gt; y = generator.normal(size=(40, 1))</span>
+<span class="sd">    &gt;&gt;&gt; result = CanCorr(y, x).permutation_test(n_resamples=19, rng=2)</span>
+<span class="sd">    &gt;&gt;&gt; result.n_resamples</span>
+<span class="sd">    19</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">cancorr</span><span class="p">,</span> <span class="n">statistic</span><span class="p">,</span> <span class="n">pvalues_raw</span><span class="p">,</span> <span class="n">null_distribution</span><span class="p">,</span>
+                 <span class="n">nobs</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">cancorr</span> <span class="o">=</span> <span class="n">cancorr</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">statistic</span> <span class="o">=</span> <span class="n">statistic</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">pvalues_raw</span> <span class="o">=</span> <span class="n">pvalues_raw</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">pvalues</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="o">.</span><span class="n">accumulate</span><span class="p">(</span><span class="n">pvalues_raw</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">null_distribution</span> <span class="o">=</span> <span class="n">null_distribution</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">nobs</span> <span class="o">=</span> <span class="n">nobs</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">n_resamples</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">null_distribution</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">stats</span> <span class="o">=</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">({</span>
+            <span class="s2">"Canonical Correlation"</span><span class="p">:</span> <span class="n">cancorr</span><span class="p">,</span>
+            <span class="s2">"Statistic"</span><span class="p">:</span> <span class="n">statistic</span><span class="p">,</span>
+            <span class="s2">"p-value (raw)"</span><span class="p">:</span> <span class="n">pvalues_raw</span><span class="p">,</span>
+            <span class="s2">"p-value (closed)"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">pvalues</span><span class="p">,</span>
+        <span class="p">},</span> <span class="n">index</span><span class="o">=</span><span class="n">pd</span><span class="o">.</span><span class="n">Index</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">cancorr</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">),</span> <span class="n">name</span><span class="o">=</span><span class="s2">"k"</span><span class="p">))</span>
+
+<div class="viewcode-block" id="CanCorrRankTestResults.summary">
+<a class="viewcode-back" href="../../../generated/statsmodels.multivariate.cancorr.CanCorrRankTestResults.summary.html#statsmodels.multivariate.cancorr.CanCorrRankTestResults.summary">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">summary</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Return a summary table of the ordered rank hypotheses.</span>
+
+<span class="sd">        The table reports the nested rank hypotheses in canonical order.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        Summary</span>
+<span class="sd">            Table including raw and closure-adjusted Monte Carlo p-values.</span>
+
+<span class="sd">        See Also</span>
+<span class="sd">        --------</span>
+<span class="sd">        CanCorr.permutation_test : Calculate these rank tests.</span>
+
+<span class="sd">        Examples</span>
+<span class="sd">        --------</span>
+<span class="sd">        &gt;&gt;&gt; generator = np.random.default_rng(42)</span>
+<span class="sd">        &gt;&gt;&gt; x = generator.normal(size=(40, 2))</span>
+<span class="sd">        &gt;&gt;&gt; y = generator.normal(size=(40, 1))</span>
+<span class="sd">        &gt;&gt;&gt; result = CanCorr(y, x).permutation_test(n_resamples=19, rng=2)</span>
+<span class="sd">        &gt;&gt;&gt; "Canonical rank permutation tests" in result.summary().as_text()</span>
+<span class="sd">        True</span>
+<span class="sd">        """</span>
+        <span class="n">summ</span> <span class="o">=</span> <span class="n">summary2</span><span class="o">.</span><span class="n">Summary</span><span class="p">()</span>
+        <span class="n">summ</span><span class="o">.</span><span class="n">add_title</span><span class="p">(</span><span class="s2">"Canonical rank permutation tests"</span><span class="p">)</span>
+        <span class="n">summ</span><span class="o">.</span><span class="n">add_dict</span><span class="p">({</span><span class="s2">"Inference observations"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">nobs</span><span class="p">,</span>
+                       <span class="s2">"Reference draws"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">n_resamples</span><span class="p">})</span>
+        <span class="n">summ</span><span class="o">.</span><span class="n">add_df</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">stats</span><span class="p">)</span>
+        <span class="n">summ</span><span class="o">.</span><span class="n">add_text</span><span class="p">(</span><span class="s2">"H_k: rank &lt;= k-1."</span><span class="p">)</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">cancorr</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="n">summ</span><span class="o">.</span><span class="n">add_text</span><span class="p">(</span>
+                <span class="s2">"Later-root permutation p-values have no general finite-sample "</span>
+                <span class="s2">"level guarantee; no universal safe sample-size cutoff is known."</span>
+            <span class="p">)</span>
+        <span class="k">return</span> <span class="n">summ</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__str__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="k">return</span> <span class="nb">str</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">summary</span><span class="p">())</span></div>
+
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_positive_penalty_fold_scores</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">xv</span><span class="p">,</span> <span class="n">yv</span><span class="p">,</span> <span class="n">penalties</span><span class="p">,</span> <span class="n">standardize</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Reuse training SVDs across a strictly positive penalty grid."""</span>
+    <span class="n">prepared</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="k">for</span> <span class="n">z</span><span class="p">,</span> <span class="n">zv</span> <span class="ow">in</span> <span class="p">((</span><span class="n">x</span><span class="p">,</span> <span class="n">xv</span><span class="p">),</span> <span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">yv</span><span class="p">)):</span>
+        <span class="n">mean</span> <span class="o">=</span> <span class="n">z</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+        <span class="n">centered</span> <span class="o">=</span> <span class="n">z</span> <span class="o">-</span> <span class="n">mean</span>
+        <span class="n">scale</span> <span class="o">=</span> <span class="n">centered</span><span class="o">.</span><span class="n">std</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">ddof</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="k">if</span> <span class="n">standardize</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">z</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
+        <span class="n">scale</span><span class="p">[</span><span class="n">scale</span> <span class="o">==</span> <span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="mi">1</span>
+        <span class="n">u</span><span class="p">,</span> <span class="n">s</span><span class="p">,</span> <span class="n">vt</span> <span class="o">=</span> <span class="n">svd</span><span class="p">(</span><span class="n">centered</span> <span class="o">/</span> <span class="n">scale</span><span class="p">,</span> <span class="n">full_matrices</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+        <span class="n">rank</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">s</span> <span class="o">&gt;</span> <span class="n">s</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">*</span> <span class="nb">max</span><span class="p">(</span><span class="mf">1e-8</span><span class="p">,</span> <span class="nb">max</span><span class="p">(</span><span class="n">z</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span><span class="p">))</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">rank</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Each view must have nonzero numerical rank"</span><span class="p">)</span>
+        <span class="n">trace_per_feature</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">s</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span> <span class="o">/</span> <span class="n">z</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+        <span class="n">validation</span> <span class="o">=</span> <span class="p">((</span><span class="n">zv</span> <span class="o">-</span> <span class="n">mean</span><span class="p">)</span> <span class="o">/</span> <span class="n">scale</span><span class="p">)</span> <span class="o">@</span> <span class="n">vt</span><span class="p">[:</span><span class="n">rank</span><span class="p">]</span><span class="o">.</span><span class="n">T</span>
+        <span class="n">prepared</span><span class="o">.</span><span class="n">append</span><span class="p">((</span><span class="n">u</span><span class="p">[:,</span> <span class="p">:</span><span class="n">rank</span><span class="p">],</span> <span class="n">s</span><span class="p">[:</span><span class="n">rank</span><span class="p">],</span> <span class="n">validation</span><span class="p">,</span> <span class="n">trace_per_feature</span><span class="p">))</span>
+    <span class="n">cross</span> <span class="o">=</span> <span class="n">prepared</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="n">prepared</span><span class="p">[</span><span class="mi">1</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span>
+    <span class="n">scores</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="k">for</span> <span class="n">penalty</span> <span class="ow">in</span> <span class="n">penalties</span><span class="p">:</span>
+        <span class="n">factors</span><span class="p">,</span> <span class="n">projections</span> <span class="o">=</span> <span class="p">[],</span> <span class="p">[]</span>
+        <span class="k">for</span> <span class="p">(</span><span class="n">_</span><span class="p">,</span> <span class="n">s</span><span class="p">,</span> <span class="n">validation</span><span class="p">,</span> <span class="n">trace</span><span class="p">),</span> <span class="n">alpha</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">prepared</span><span class="p">,</span> <span class="n">penalty</span><span class="p">,</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+            <span class="n">lam_n</span> <span class="o">=</span> <span class="n">alpha</span> <span class="o">*</span> <span class="n">trace</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">lam_n</span><span class="p">):</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"The covariance penalty is too large"</span><span class="p">)</span>
+            <span class="n">denominator</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">s</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">+</span> <span class="n">lam_n</span><span class="p">)</span>
+            <span class="n">factors</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">s</span> <span class="o">/</span> <span class="n">denominator</span><span class="p">)</span>
+            <span class="n">projections</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">validation</span> <span class="o">/</span> <span class="n">denominator</span><span class="p">)</span>
+        <span class="n">left</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">right</span> <span class="o">=</span> <span class="n">svd</span><span class="p">(</span><span class="n">factors</span><span class="p">[</span><span class="mi">0</span><span class="p">][:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="n">cross</span> <span class="o">*</span> <span class="n">factors</span><span class="p">[</span><span class="mi">1</span><span class="p">][</span><span class="kc">None</span><span class="p">,</span> <span class="p">:],</span>
+                              <span class="n">full_matrices</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+        <span class="n">u</span> <span class="o">=</span> <span class="n">projections</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">@</span> <span class="n">left</span><span class="p">[:,</span> <span class="p">:</span><span class="mi">1</span><span class="p">]</span>
+        <span class="n">v</span> <span class="o">=</span> <span class="n">projections</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">@</span> <span class="n">right</span><span class="o">.</span><span class="n">T</span><span class="p">[:,</span> <span class="p">:</span><span class="mi">1</span><span class="p">]</span>
+        <span class="n">scores</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">_paired_correlations</span><span class="p">(</span><span class="n">u</span><span class="p">,</span> <span class="n">v</span><span class="p">)[</span><span class="mi">0</span><span class="p">])</span>
+    <span class="k">return</span> <span class="n">scores</span>
+
+
+<div class="viewcode-block" id="select_cancorr_penalty">
+<a class="viewcode-back" href="../../../generated/statsmodels.multivariate.cancorr.select_cancorr_penalty.html#statsmodels.multivariate.cancorr.select_cancorr_penalty">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">select_cancorr_penalty</span><span class="p">(</span>
+    <span class="n">endog</span><span class="p">,</span> <span class="n">exog</span><span class="p">,</span> <span class="n">penalty_grid</span><span class="p">,</span> <span class="n">cv</span><span class="o">=</span><span class="mi">5</span><span class="p">,</span> <span class="n">standardize</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">rng</span><span class="o">=</span><span class="kc">None</span>
+<span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Select ridge penalties by K-fold held-out canonical correlation.</span>
+
+<span class="sd">    .. versionadded:: 0.16.0</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    endog, exog : array_like</span>
+<span class="sd">        Complete, finite paired training views. No external test data are</span>
+<span class="sd">        accepted. Centering, scaling and covariance penalties are estimated</span>
+<span class="sd">        separately on each fold's training observations.</span>
+<span class="sd">    penalty_grid : sequence of pair of float</span>
+<span class="sd">        Candidate (exog, endog) trace-relative penalties.</span>
+<span class="sd">    cv : int, optional</span>
+<span class="sd">        Number of shuffled folds. The default is 5. Each validation fold must</span>
+<span class="sd">        contain at least two rows and each training fold at least three.</span>
+<span class="sd">    standardize : bool, optional</span>
+<span class="sd">        Standardize within each training fold. The default is False.</span>
+<span class="sd">    rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional</span>
+<span class="sd">        Entropy for shuffling rows. The global NumPy state is not used.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    Bunch</span>
+<span class="sd">        ``model`` is a CanCorr refit on all supplied training data; ``penalty``</span>
+<span class="sd">        is the selected pair; ``penalties`` contains the candidates;</span>
+<span class="sd">        ``cv_scores`` and ``mean_scores`` contain signed first-component</span>
+<span class="sd">        validation correlations. ``folds`` contains training/validation index</span>
+<span class="sd">        pairs, and ``failures`` records inapplicable candidate/fold fits.</span>
+
+<span class="sd">    See Also</span>
+<span class="sd">    --------</span>
+<span class="sd">    CanCorr : Fit a model with a fixed pair of penalties.</span>
+
+<span class="sd">    Notes</span>
+<span class="sd">    -----</span>
+<span class="sd">    A candidate failing any fold is excluded, with a NaN mean score. If all</span>
+<span class="sd">    candidates fail, a ValueError is raised. Scores equal within 1e-12 prefer</span>
+<span class="sd">    the larger total penalty. Fold scores are averaged without aligning or</span>
+<span class="sd">    concatenating canonical scores across folds. This helper selects</span>
+<span class="sd">    penalties; it does not produce a p-value or an unbiased performance</span>
+<span class="sd">    estimate for the selected model. Evaluate that model on separate data.</span>
+
+<span class="sd">    Examples</span>
+<span class="sd">    --------</span>
+<span class="sd">    &gt;&gt;&gt; rng = np.random.default_rng(123)</span>
+<span class="sd">    &gt;&gt;&gt; x = rng.normal(size=(30, 4))</span>
+<span class="sd">    &gt;&gt;&gt; y = x[:, :2] + rng.normal(size=(30, 2))</span>
+<span class="sd">    &gt;&gt;&gt; selected = select_cancorr_penalty(</span>
+<span class="sd">    ...     y, x, [(0.1, 1), (1, 1)], cv=3, rng=123)</span>
+<span class="sd">    &gt;&gt;&gt; selected.cv_scores.shape</span>
+<span class="sd">    (2, 3)</span>
+<span class="sd">    """</span>
+    <span class="n">m</span> <span class="o">=</span> <span class="n">match_by_labels</span><span class="p">(</span><span class="n">exog</span><span class="p">,</span> <span class="n">endog</span><span class="p">,</span> <span class="n">names</span><span class="o">=</span><span class="p">[</span><span class="s2">"exog"</span><span class="p">,</span> <span class="s2">"endog"</span><span class="p">],</span> <span class="n">func</span><span class="o">=</span><span class="s2">"select_cancorr_penalty"</span><span class="p">)</span>
+    <span class="n">exog</span><span class="p">,</span> <span class="n">endog</span> <span class="o">=</span> <span class="n">m</span><span class="o">.</span><span class="n">arrays</span>
+    <span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="o">=</span> <span class="n">_validate_views</span><span class="p">(</span><span class="n">exog</span><span class="p">,</span> <span class="n">endog</span><span class="p">,</span> <span class="n">min_rows</span><span class="o">=</span><span class="mi">3</span><span class="p">)</span>
+    <span class="n">nobs</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+    <span class="n">cv</span> <span class="o">=</span> <span class="n">int_like</span><span class="p">(</span><span class="n">cv</span><span class="p">,</span> <span class="s2">"cv"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">cv</span> <span class="o">&lt;</span> <span class="mi">2</span> <span class="ow">or</span> <span class="n">nobs</span> <span class="o">//</span> <span class="n">cv</span> <span class="o">&lt;</span> <span class="mi">2</span> <span class="ow">or</span> <span class="n">nobs</span> <span class="o">-</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">ceil</span><span class="p">(</span><span class="n">nobs</span> <span class="o">/</span> <span class="n">cv</span><span class="p">))</span> <span class="o">&lt;</span> <span class="mi">3</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"cv must provide at least two validation and three training rows per fold"</span>
+        <span class="p">)</span>
+    <span class="n">penalties</span> <span class="o">=</span> <span class="p">[</span><span class="n">_validate_penalty</span><span class="p">(</span><span class="n">pair</span><span class="p">)</span> <span class="k">for</span> <span class="n">pair</span> <span class="ow">in</span> <span class="n">penalty_grid</span><span class="p">]</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">penalties</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"penalty_grid must contain at least one candidate"</span><span class="p">)</span>
+    <span class="n">standardize</span> <span class="o">=</span> <span class="n">bool_like</span><span class="p">(</span><span class="n">standardize</span><span class="p">,</span> <span class="s2">"standardize"</span><span class="p">,</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">generator</span> <span class="o">=</span> <span class="n">check_random_state</span><span class="p">(</span><span class="n">rng</span><span class="p">)</span>
+    <span class="n">parts</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array_split</span><span class="p">(</span><span class="n">generator</span><span class="o">.</span><span class="n">permutation</span><span class="p">(</span><span class="n">nobs</span><span class="p">),</span> <span class="n">cv</span><span class="p">)</span>
+    <span class="n">folds</span> <span class="o">=</span> <span class="p">[(</span><span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span><span class="n">parts</span><span class="p">[:</span><span class="n">j</span><span class="p">]</span> <span class="o">+</span> <span class="n">parts</span><span class="p">[</span><span class="n">j</span> <span class="o">+</span> <span class="mi">1</span><span class="p">:]),</span> <span class="n">part</span><span class="p">)</span>
+             <span class="k">for</span> <span class="n">j</span><span class="p">,</span> <span class="n">part</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">parts</span><span class="p">)]</span>
+    <span class="n">scores</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">((</span><span class="nb">len</span><span class="p">(</span><span class="n">penalties</span><span class="p">),</span> <span class="n">cv</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+    <span class="n">failures</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="k">for</span> <span class="n">j</span><span class="p">,</span> <span class="p">(</span><span class="n">train</span><span class="p">,</span> <span class="n">validation</span><span class="p">)</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">folds</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">all</span><span class="p">(</span><span class="nb">min</span><span class="p">(</span><span class="n">penalty</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="k">for</span> <span class="n">penalty</span> <span class="ow">in</span> <span class="n">penalties</span><span class="p">):</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">scores</span><span class="p">[:,</span> <span class="n">j</span><span class="p">]</span> <span class="o">=</span> <span class="n">_positive_penalty_fold_scores</span><span class="p">(</span>
+                    <span class="n">x</span><span class="p">[</span><span class="n">train</span><span class="p">],</span> <span class="n">y</span><span class="p">[</span><span class="n">train</span><span class="p">],</span> <span class="n">x</span><span class="p">[</span><span class="n">validation</span><span class="p">],</span> <span class="n">y</span><span class="p">[</span><span class="n">validation</span><span class="p">],</span>
+                    <span class="n">penalties</span><span class="p">,</span> <span class="n">standardize</span>
+                <span class="p">)</span>
+                <span class="k">continue</span>
+            <span class="k">except</span> <span class="ne">ValueError</span><span class="p">:</span>
+                <span class="c1"># Preserve candidate-specific failure handling below.</span>
+                <span class="k">pass</span>
+        <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">penalty</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">penalties</span><span class="p">):</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">model</span> <span class="o">=</span> <span class="n">CanCorr</span><span class="p">(</span><span class="n">y</span><span class="p">[</span><span class="n">train</span><span class="p">],</span> <span class="n">x</span><span class="p">[</span><span class="n">train</span><span class="p">],</span> <span class="n">penalty</span><span class="o">=</span><span class="n">penalty</span><span class="p">,</span>
+                                <span class="n">standardize</span><span class="o">=</span><span class="n">standardize</span><span class="p">)</span>
+                <span class="n">u</span><span class="p">,</span> <span class="n">v</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">transform</span><span class="p">(</span><span class="n">x</span><span class="p">[</span><span class="n">validation</span><span class="p">],</span> <span class="n">y</span><span class="p">[</span><span class="n">validation</span><span class="p">])</span>
+                <span class="n">scores</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="o">=</span> <span class="n">_paired_correlations</span><span class="p">(</span><span class="n">u</span><span class="p">[:,</span> <span class="p">:</span><span class="mi">1</span><span class="p">],</span> <span class="n">v</span><span class="p">[:,</span> <span class="p">:</span><span class="mi">1</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span>
+            <span class="k">except</span> <span class="ne">ValueError</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+                <span class="n">failures</span><span class="o">.</span><span class="n">append</span><span class="p">({</span><span class="s2">"candidate"</span><span class="p">:</span> <span class="n">i</span><span class="p">,</span> <span class="s2">"fold"</span><span class="p">:</span> <span class="n">j</span><span class="p">,</span> <span class="s2">"reason"</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">exc</span><span class="p">)})</span>
+    <span class="n">means</span> <span class="o">=</span> <span class="n">scores</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+    <span class="n">eligible</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">flatnonzero</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">means</span><span class="p">))</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">len</span><span class="p">(</span><span class="n">eligible</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"No penalty candidate could be evaluated on every fold"</span><span class="p">)</span>
+    <span class="n">best</span> <span class="o">=</span> <span class="n">eligible</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">eligible</span><span class="p">[</span><span class="mi">1</span><span class="p">:]:</span>
+        <span class="n">tied</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">isclose</span><span class="p">(</span><span class="n">means</span><span class="p">[</span><span class="n">i</span><span class="p">],</span> <span class="n">means</span><span class="p">[</span><span class="n">best</span><span class="p">],</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">means</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">&gt;</span> <span class="n">means</span><span class="p">[</span><span class="n">best</span><span class="p">]</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">tied</span><span class="p">)</span> <span class="ow">or</span> <span class="p">(</span>
+            <span class="n">tied</span> <span class="ow">and</span> <span class="nb">sum</span><span class="p">(</span><span class="n">penalties</span><span class="p">[</span><span class="n">i</span><span class="p">])</span> <span class="o">&gt;</span> <span class="nb">sum</span><span class="p">(</span><span class="n">penalties</span><span class="p">[</span><span class="n">best</span><span class="p">])</span>
+        <span class="p">):</span>
+            <span class="n">best</span> <span class="o">=</span> <span class="n">i</span>
+    <span class="n">model</span> <span class="o">=</span> <span class="n">CanCorr</span><span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">penalty</span><span class="o">=</span><span class="n">penalties</span><span class="p">[</span><span class="n">best</span><span class="p">],</span> <span class="n">standardize</span><span class="o">=</span><span class="n">standardize</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">Bunch</span><span class="p">(</span>
+        <span class="n">model</span><span class="o">=</span><span class="n">model</span><span class="p">,</span> <span class="n">penalty</span><span class="o">=</span><span class="n">penalties</span><span class="p">[</span><span class="n">best</span><span class="p">],</span> <span class="n">penalties</span><span class="o">=</span><span class="n">penalties</span><span class="p">,</span>
+        <span class="n">cv_scores</span><span class="o">=</span><span class="n">scores</span><span class="p">,</span> <span class="n">mean_scores</span><span class="o">=</span><span class="n">means</span><span class="p">,</span> <span class="n">folds</span><span class="o">=</span><span class="n">folds</span><span class="p">,</span> <span class="n">failures</span><span class="o">=</span><span class="n">failures</span><span class="p">,</span>
+    <span class="p">)</span></div>
 
 
 
