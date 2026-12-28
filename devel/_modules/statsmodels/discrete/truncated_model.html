@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.discrete.truncated_model &#8212; statsmodels 0.16.0 (+8062)</title>
+    <title>statsmodels.discrete.truncated_model &#8212; statsmodels 0.16.0 (+8084)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8062)" />
+  <meta name="docsearch:version" content="0.16.0 (+8084)" />
     <meta name="docbuild:last-update" content="Dec 28, 2026"/>
   
     
@@ -588,12 +588,15 @@
     <span class="n">_discrete_results_docs</span><span class="p">,</span>
     <span class="n">_DiscreteResultsWrapper</span><span class="p">,</span>
     <span class="n">_l1_results_attr</span><span class="p">,</span>
+    <span class="n">_log_alpha_start_params</span><span class="p">,</span>
+    <span class="n">_start_at_poisson_limit</span><span class="p">,</span>
     <span class="n">_validate_l1_method</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.distributions.discrete</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">truncatednegbin</span><span class="p">,</span>
     <span class="n">truncatedpoisson</span><span class="p">,</span>
 <span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.stats._delta_method</span><span class="w"> </span><span class="kn">import</span> <span class="n">NonlinearDeltaCov</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._decorators</span><span class="w"> </span><span class="kn">import</span> <span class="n">cache_readonly</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._validation</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">array_like</span><span class="p">,</span>
@@ -602,11 +605,99 @@
     <span class="n">int_like</span><span class="p">,</span>
     <span class="n">string_like</span><span class="p">,</span>
 <span class="p">)</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.numdiff</span><span class="w"> </span><span class="kn">import</span> <span class="n">approx_hess</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.numdiff</span><span class="w"> </span><span class="kn">import</span> <span class="n">approx_fprime</span><span class="p">,</span> <span class="n">approx_hess</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.sm_exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">ConvergenceWarning</span>
 
 
-<span class="k">class</span><span class="w"> </span><span class="nc">TruncatedLFGeneric</span><span class="p">(</span><span class="n">CountModel</span><span class="p">):</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">_CountFitMixin</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Fit and Hessian shared by the truncated and the censored count models</span>
+
+<span class="sd">    If the model has a dispersion parameter alpha that must not be negative,</span>
+<span class="sd">    ``fit`` never evaluates the log-likelihood at a negative alpha, where it</span>
+<span class="sd">    is nan.</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_alpha_index</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="c1"># positions in params of the alpha that must not be negative</span>
+        <span class="k">return</span> <span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_nonnegative_alpha</span> <span class="k">else</span> <span class="p">[]</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_get_start_params</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="c1"># estimates of model_main for the endog of this model</span>
+        <span class="n">offset</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"offset"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">+</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"exposure"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">size</span><span class="p">(</span><span class="n">offset</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="ow">and</span> <span class="n">offset</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="n">offset</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="n">model</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="vm">__class__</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span>
+                                          <span class="n">offset</span><span class="o">=</span><span class="n">offset</span><span class="p">)</span>
+        <span class="k">with</span> <span class="n">warnings</span><span class="o">.</span><span class="n">catch_warnings</span><span class="p">():</span>
+            <span class="n">warnings</span><span class="o">.</span><span class="n">simplefilter</span><span class="p">(</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">category</span><span class="o">=</span><span class="n">ConvergenceWarning</span><span class="p">)</span>
+            <span class="n">start_params</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">disp</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">params</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_nonnegative_alpha</span><span class="p">:</span>
+            <span class="c1"># truncation and censoring can hide overdispersion from the main</span>
+            <span class="c1"># model, and the optimizer makes no progress from alpha near 0</span>
+            <span class="n">start_params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="n">start_params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="mf">0.1</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">start_params</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_fit_mle</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">start_params</span><span class="p">,</span> <span class="n">method</span><span class="p">,</span> <span class="n">maxiter</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        CountModel.fit, for alpha &gt;= 0 if the model has that restriction</span>
+
+<span class="sd">        As in ``NegativeBinomialP.fit``, the optimizer works with log(alpha)</span>
+<span class="sd">        unless it is "newton" or "ncg", and the estimate at alpha = 0, the</span>
+<span class="sd">        Poisson limit, is returned if it is the maximum.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_nonnegative_alpha</span><span class="p">:</span>
+            <span class="k">return</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">start_params</span><span class="o">=</span><span class="n">start_params</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span>
+                               <span class="n">maxiter</span><span class="o">=</span><span class="n">maxiter</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+
+        <span class="n">use_lnalpha</span> <span class="o">=</span> <span class="p">(</span><span class="n">method</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"newton"</span><span class="p">,</span> <span class="s2">"ncg"</span><span class="p">)</span> <span class="ow">and</span>
+                       <span class="ow">not</span> <span class="n">_start_at_poisson_limit</span><span class="p">(</span><span class="n">start_params</span><span class="p">,</span> <span class="n">maxiter</span><span class="p">))</span>
+        <span class="k">if</span> <span class="n">use_lnalpha</span><span class="p">:</span>
+            <span class="n">start_params</span> <span class="o">=</span> <span class="n">_log_alpha_start_params</span><span class="p">(</span><span class="n">start_params</span><span class="p">)</span>
+        <span class="n">skip_hessian</span> <span class="o">=</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">"skip_hessian"</span><span class="p">,</span> <span class="kc">False</span><span class="p">)</span>
+        <span class="c1"># the covariance is computed with respect to alpha after the fit,</span>
+        <span class="c1"># LikelihoodModel.fit uses the Hessian of the optimizer for "newton"</span>
+        <span class="n">cov_after_fit</span> <span class="o">=</span> <span class="ow">not</span> <span class="n">skip_hessian</span> <span class="ow">and</span> <span class="n">method</span> <span class="o">!=</span> <span class="s2">"newton"</span>
+        <span class="c1"># maxiter=0 gives the results at start_params</span>
+        <span class="n">limit</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_poisson_limit</span><span class="p">()</span> <span class="k">if</span> <span class="n">maxiter</span> <span class="o">!=</span> <span class="mi">0</span> <span class="k">else</span> <span class="kc">None</span>
+
+        <span class="c1"># if the limit can be the maximum, the warnings of the optimizer are</span>
+        <span class="c1"># issued only if its estimate is kept</span>
+        <span class="k">with</span> <span class="n">warnings</span><span class="o">.</span><span class="n">catch_warnings</span><span class="p">(</span><span class="n">record</span><span class="o">=</span><span class="n">limit</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">)</span> <span class="k">as</span> <span class="n">caught</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">limit</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">warnings</span><span class="o">.</span><span class="n">simplefilter</span><span class="p">(</span><span class="s2">"always"</span><span class="p">)</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">_transparams</span> <span class="o">=</span> <span class="n">use_lnalpha</span>
+                <span class="n">mlefit</span> <span class="o">=</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">start_params</span><span class="o">=</span><span class="n">start_params</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span>
+                                     <span class="n">maxiter</span><span class="o">=</span><span class="n">maxiter</span><span class="p">,</span>
+                                     <span class="n">skip_hessian</span><span class="o">=</span><span class="n">skip_hessian</span> <span class="ow">or</span> <span class="n">cov_after_fit</span><span class="p">,</span>
+                                     <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+            <span class="k">finally</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">_transparams</span> <span class="o">=</span> <span class="kc">False</span>
+            <span class="k">if</span> <span class="n">use_lnalpha</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_log_alpha_to_alpha</span><span class="p">(</span><span class="n">mlefit</span><span class="p">,</span> <span class="n">skip_hessian</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">cov_after_fit</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_cov_params_from_hessian</span><span class="p">(</span><span class="n">mlefit</span><span class="o">.</span><span class="n">_results</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">limit</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_select_poisson_limit</span><span class="p">(</span><span class="n">mlefit</span><span class="p">,</span> <span class="n">limit</span><span class="p">,</span> <span class="n">skip_hessian</span><span class="p">,</span> <span class="n">caught</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">mlefit</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_cov_params_from_hessian</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">results</span><span class="p">):</span>
+        <span class="c1"># alpha = 0 is on the bound, the covariance is that of the other</span>
+        <span class="c1"># parameters in the Poisson model</span>
+        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">_cov_params_from_hessian</span><span class="p">(</span>
+            <span class="n">results</span><span class="p">,</span> <span class="n">drop_last</span><span class="o">=</span><span class="n">results</span><span class="o">.</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="mi">0</span>
+        <span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_hessian</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_nonnegative_alpha</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">approx_hess</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span><span class="p">)</span>
+        <span class="c1"># forward differences do not step to a negative alpha</span>
+        <span class="n">hess</span> <span class="o">=</span> <span class="n">approx_fprime</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">),</span> <span class="bp">self</span><span class="o">.</span><span class="n">score</span><span class="p">)</span>
+        <span class="k">return</span> <span class="p">(</span><span class="n">hess</span> <span class="o">+</span> <span class="n">hess</span><span class="o">.</span><span class="n">T</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">TruncatedLFGeneric</span><span class="p">(</span><span class="n">_CountFitMixin</span><span class="p">,</span> <span class="n">CountModel</span><span class="p">):</span>
     <span class="vm">__doc__</span> <span class="o">=</span> <span class="s2">"""</span>
 <span class="s2">    Generic Truncated model for count data</span>
 
@@ -665,19 +756,6 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">_init_keys</span><span class="o">.</span><span class="n">extend</span><span class="p">([</span><span class="s2">"truncation"</span><span class="p">])</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_null_drop_keys</span> <span class="o">=</span> <span class="p">[]</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">_exposure_main</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-<span class="w">        </span><span class="sd">"""</span>
-<span class="sd">        Exposure in the original scale for creating the underlying model.</span>
-
-<span class="sd">        ``CountModel.__init__`` stores the log of exposure, but the count</span>
-<span class="sd">        models used for the untruncated distribution take exposure on the</span>
-<span class="sd">        original scale and log it again.</span>
-<span class="sd">        """</span>
-        <span class="n">exposure</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"exposure"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
-        <span class="k">if</span> <span class="n">exposure</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="n">exposure</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">exposure</span><span class="p">)</span>
-        <span class="k">return</span> <span class="n">exposure</span>
-
     <span class="k">def</span><span class="w"> </span><span class="nf">_truncated_models</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
         <span class="c1"># The main model for each of the truncated counts as endog</span>
         <span class="c1"># TODO: can we rewrite this without creating new models</span>
@@ -685,13 +763,16 @@
         <span class="n">init_kwds</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">_get_init_kwds</span><span class="p">()</span>
         <span class="n">kwds</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"p"</span><span class="p">:</span> <span class="n">init_kwds</span><span class="p">[</span><span class="s2">"p"</span><span class="p">]}</span> <span class="k">if</span> <span class="s2">"p"</span> <span class="ow">in</span> <span class="n">init_kwds</span> <span class="k">else</span> <span class="p">{}</span>
         <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">trunc</span> <span class="o">+</span> <span class="mi">1</span><span class="p">):</span>
-            <span class="k">yield</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="vm">__class__</span><span class="p">(</span>
+            <span class="n">model</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="vm">__class__</span><span class="p">(</span>
                 <span class="n">np</span><span class="o">.</span><span class="n">ones_like</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">)</span> <span class="o">*</span> <span class="n">i</span><span class="p">,</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span>
                 <span class="n">offset</span><span class="o">=</span><span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"offset"</span><span class="p">,</span> <span class="kc">None</span><span class="p">),</span>
                 <span class="n">exposure</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_exposure_main</span><span class="p">(),</span>
                 <span class="o">**</span><span class="n">kwds</span><span class="p">,</span>
                 <span class="p">)</span>
+            <span class="c1"># params hold log(alpha) while fit optimizes over it</span>
+            <span class="n">model</span><span class="o">.</span><span class="n">_transparams</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="p">,</span> <span class="s2">"_transparams"</span><span class="p">,</span> <span class="kc">False</span><span class="p">)</span>
+            <span class="k">yield</span> <span class="n">model</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">loglike</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
@@ -787,18 +868,6 @@
 <span class="sd">        """</span>
         <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">score_obs</span><span class="p">(</span><span class="n">params</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">_get_start_params</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-        <span class="c1"># estimates of the untruncated model for the truncated counts</span>
-        <span class="n">offset</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"offset"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">+</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"exposure"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
-        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">size</span><span class="p">(</span><span class="n">offset</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="ow">and</span> <span class="n">offset</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
-            <span class="n">offset</span> <span class="o">=</span> <span class="kc">None</span>
-        <span class="n">model</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="vm">__class__</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span>
-                                          <span class="n">offset</span><span class="o">=</span><span class="n">offset</span><span class="p">)</span>
-        <span class="k">with</span> <span class="n">warnings</span><span class="o">.</span><span class="n">catch_warnings</span><span class="p">():</span>
-            <span class="n">warnings</span><span class="o">.</span><span class="n">simplefilter</span><span class="p">(</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">category</span><span class="o">=</span><span class="n">ConvergenceWarning</span><span class="p">)</span>
-            <span class="n">start_params</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">disp</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">params</span>
-        <span class="k">return</span> <span class="n">start_params</span>
-
     <span class="k">def</span><span class="w"> </span><span class="nf">fit</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">start_params</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"bfgs"</span><span class="p">,</span> <span class="n">maxiter</span><span class="o">=</span><span class="mi">35</span><span class="p">,</span>
             <span class="n">full_output</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">disp</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">callback</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
             <span class="n">cov_type</span><span class="o">=</span><span class="s2">"nonrobust"</span><span class="p">,</span> <span class="n">cov_kwds</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">use_t</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
@@ -809,10 +878,10 @@
         <span class="n">k_params</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">df_model</span> <span class="o">+</span> <span class="mi">1</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_extra</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">df_resid</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="n">k_params</span>
 
-        <span class="n">mlefit</span> <span class="o">=</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span>
-            <span class="n">start_params</span><span class="o">=</span><span class="n">start_params</span><span class="p">,</span>
-            <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span>
-            <span class="n">maxiter</span><span class="o">=</span><span class="n">maxiter</span><span class="p">,</span>
+        <span class="n">mlefit</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_fit_mle</span><span class="p">(</span>
+            <span class="n">start_params</span><span class="p">,</span>
+            <span class="n">method</span><span class="p">,</span>
+            <span class="n">maxiter</span><span class="p">,</span>
             <span class="n">disp</span><span class="o">=</span><span class="n">disp</span><span class="p">,</span>
             <span class="n">full_output</span><span class="o">=</span><span class="n">full_output</span><span class="p">,</span>
             <span class="n">callback</span><span class="o">=</span><span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">x</span><span class="p">,</span>
@@ -889,7 +958,7 @@
 <span class="sd">            The Hessian, second derivative of the log-likelihood function,</span>
 <span class="sd">            evaluated at `params`</span>
 <span class="sd">        """</span>
-        <span class="k">return</span> <span class="n">approx_hess</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span><span class="p">)</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_hessian</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">predict</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">exog</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">exposure</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">offset</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
                 <span class="n">which</span><span class="o">=</span><span class="s2">"mean"</span><span class="p">,</span> <span class="n">y_values</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
@@ -1169,6 +1238,20 @@
 <span class="s2">       The ``get_margeff`` method of the results raises</span>
 <span class="s2">       ``NotImplementedError``. It returned the coefficients times the mean</span>
 <span class="s2">       of the truncated distribution, which are not its marginal effects.</span>
+
+<span class="s2">    .. versionchanged:: 0.16.0</span>
+
+<span class="s2">       ``fit`` optimizes over log(alpha) unless ``method`` is "newton" or</span>
+<span class="s2">       "ncg", and returns the Poisson estimate with alpha = 0 if that is the</span>
+<span class="s2">       maximum. The standard error of alpha is then nan. Before, the</span>
+<span class="s2">       optimizer could step to a negative alpha, where the log-likelihood is</span>
+<span class="s2">       nan.</span>
+
+<span class="s2">    .. versionchanged:: 0.16.0</span>
+
+<span class="s2">       If the estimate of alpha is 0, a robust ``cov_type`` keeps alpha fixed</span>
+<span class="s2">       at 0, as "nonrobust" does. The standard errors of the other parameters</span>
+<span class="s2">       counted alpha as free and could be several times too large.</span>
 <span class="s2">    """</span><span class="o">.</span><span class="n">format</span><span class="p">(</span>
            <span class="n">params</span><span class="o">=</span><span class="n">base</span><span class="o">.</span><span class="n">_model_params_doc</span><span class="p">,</span>
            <span class="n">extra_params</span><span class="o">=</span><span class="s2">"""offset : array_like, optional</span>
@@ -1210,6 +1293,15 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">result_class_wrapper</span> <span class="o">=</span> <span class="n">TruncatedLFGenericResultsWrapper</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">result_class_reg</span> <span class="o">=</span> <span class="n">L1TruncatedLFGenericResults</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">result_class_reg_wrapper</span> <span class="o">=</span> <span class="n">L1TruncatedLFGenericResultsWrapper</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_poisson_model</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">TruncatedLFPoisson</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span>
+            <span class="n">offset</span><span class="o">=</span><span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"offset"</span><span class="p">,</span> <span class="kc">None</span><span class="p">),</span>
+            <span class="n">exposure</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_exposure_main</span><span class="p">(),</span>
+            <span class="n">truncation</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">trunc</span><span class="p">,</span>
+        <span class="p">)</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_predict_mom_trunc0</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">mu</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
@@ -1359,7 +1451,7 @@
 
 
 
-<span class="k">class</span><span class="w"> </span><span class="nc">_RCensoredGeneric</span><span class="p">(</span><span class="n">CountModel</span><span class="p">):</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">_RCensoredGeneric</span><span class="p">(</span><span class="n">_CountFitMixin</span><span class="p">,</span> <span class="n">CountModel</span><span class="p">):</span>
     <span class="vm">__doc__</span> <span class="o">=</span> <span class="s2">"""</span>
 <span class="s2">    Generic right Censored model for count data</span>
 
@@ -1484,18 +1576,11 @@
             <span class="n">full_output</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">disp</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">callback</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
             <span class="n">cov_type</span><span class="o">=</span><span class="s2">"nonrobust"</span><span class="p">,</span> <span class="n">cov_kwds</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">use_t</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
         <span class="k">if</span> <span class="n">start_params</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="n">offset</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"offset"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span> <span class="o">+</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"exposure"</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
-            <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">size</span><span class="p">(</span><span class="n">offset</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="ow">and</span> <span class="n">offset</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
-                <span class="n">offset</span> <span class="o">=</span> <span class="kc">None</span>
-            <span class="n">model</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="vm">__class__</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span>
-                                              <span class="n">offset</span><span class="o">=</span><span class="n">offset</span><span class="p">)</span>
-            <span class="k">with</span> <span class="n">warnings</span><span class="o">.</span><span class="n">catch_warnings</span><span class="p">():</span>
-                <span class="n">warnings</span><span class="o">.</span><span class="n">simplefilter</span><span class="p">(</span><span class="s2">"ignore"</span><span class="p">,</span> <span class="n">category</span><span class="o">=</span><span class="n">ConvergenceWarning</span><span class="p">)</span>
-                <span class="n">start_params</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">disp</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">params</span>
-        <span class="n">mlefit</span> <span class="o">=</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span>
-            <span class="n">start_params</span><span class="o">=</span><span class="n">start_params</span><span class="p">,</span>
-            <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span>
-            <span class="n">maxiter</span><span class="o">=</span><span class="n">maxiter</span><span class="p">,</span>
+            <span class="n">start_params</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_start_params</span><span class="p">()</span>
+        <span class="n">mlefit</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_fit_mle</span><span class="p">(</span>
+            <span class="n">start_params</span><span class="p">,</span>
+            <span class="n">method</span><span class="p">,</span>
+            <span class="n">maxiter</span><span class="p">,</span>
             <span class="n">disp</span><span class="o">=</span><span class="n">disp</span><span class="p">,</span>
             <span class="n">full_output</span><span class="o">=</span><span class="n">full_output</span><span class="p">,</span>
             <span class="n">callback</span><span class="o">=</span><span class="k">lambda</span> <span class="n">x</span><span class="p">:</span> <span class="n">x</span><span class="p">,</span>
@@ -1567,7 +1652,7 @@
 <span class="sd">            The Hessian, second derivative of the log-likelihood function,</span>
 <span class="sd">            evaluated at `params`</span>
 <span class="sd">        """</span>
-        <span class="k">return</span> <span class="n">approx_hess</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span><span class="p">)</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_hessian</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
 
 
 <span class="k">class</span><span class="w"> </span><span class="nc">_RCensored</span><span class="p">(</span><span class="n">_RCensoredGeneric</span><span class="p">):</span>
@@ -1618,6 +1703,10 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">result_class_wrapper</span> <span class="o">=</span> <span class="n">TruncatedLFGenericResultsWrapper</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">result_class_reg</span> <span class="o">=</span> <span class="n">L1TruncatedLFGenericResults</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">result_class_reg_wrapper</span> <span class="o">=</span> <span class="n">L1TruncatedLFGenericResultsWrapper</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_poisson_model</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="c1"># model_main does not use offset and exposure</span>
+        <span class="k">return</span> <span class="n">_RCensored</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span> <span class="n">model</span><span class="o">=</span><span class="n">Poisson</span><span class="p">)</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_prob_nonzero</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">mu</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
@@ -1671,6 +1760,14 @@
 
 <span class="s2">       The ``get_margeff`` method of the results raises</span>
 <span class="s2">       ``NotImplementedError``. Before, it raised an ``IndexError``.</span>
+
+<span class="s2">    .. versionchanged:: 0.16.0</span>
+
+<span class="s2">       With "negbin", ``fit`` optimizes over log(alpha) unless ``method`` is</span>
+<span class="s2">       "newton" or "ncg", and returns the Poisson estimate with alpha = 0 if</span>
+<span class="s2">       that is the maximum. The standard error of alpha is then nan. Before,</span>
+<span class="s2">       the optimizer could step to a negative alpha, where the</span>
+<span class="s2">       log-likelihood is nan.</span>
 
 <span class="s2">    References</span>
 <span class="s2">    ----------</span>
@@ -1781,6 +1878,11 @@
 <span class="sd">        belongs to the zero model and ``params[_k_zero:]`` to the main model.</span>
 <span class="sd">        """</span>
         <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_exog</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_extra1</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_alpha_index</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="c1"># positions in params of the alpha that must not be negative</span>
+        <span class="n">index</span> <span class="o">=</span> <span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">_k_zero</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_extra1</span> <span class="k">else</span> <span class="p">[]</span>
+        <span class="k">return</span> <span class="n">index</span> <span class="o">+</span> <span class="p">([</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_extra2</span> <span class="k">else</span> <span class="p">[])</span>
 
 <div class="viewcode-block" id="HurdleCountModel.loglike">
 <a class="viewcode-back" href="../../../generated/statsmodels.discrete.truncated_model.HurdleCountModel.loglike.html#statsmodels.discrete.truncated_model.HurdleCountModel.loglike">[docs]</a>
@@ -2340,7 +2442,32 @@
 
 
 
-<span class="k">class</span><span class="w"> </span><span class="nc">TruncatedLFGenericResults</span><span class="p">(</span><span class="n">CountResults</span><span class="p">):</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">_AlphaBoundaryResultsMixin</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Delta method for results that can have a dispersion parameter of 0</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_get_wald_nonlinear</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">func</span><span class="p">,</span> <span class="n">deriv</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+        <span class="c1"># At alpha = 0, the Poisson limit, the covariance of alpha is nan and a</span>
+        <span class="c1"># numerical derivative with respect to alpha is not accurate. The</span>
+        <span class="c1"># delta method keeps this alpha fixed.</span>
+        <span class="n">params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">params</span><span class="p">)</span>
+        <span class="n">free</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">params</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">bool</span><span class="p">)</span>
+        <span class="n">free</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">_alpha_index</span><span class="p">()]</span> <span class="o">=</span> <span class="kc">False</span>
+        <span class="n">free</span> <span class="o">|=</span> <span class="n">params</span> <span class="o">!=</span> <span class="mi">0</span>
+        <span class="k">if</span> <span class="n">free</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">or</span> <span class="n">deriv</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">return</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">_get_wald_nonlinear</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">deriv</span><span class="o">=</span><span class="n">deriv</span><span class="p">)</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">func_free</span><span class="p">(</span><span class="n">params_free</span><span class="p">):</span>
+            <span class="n">params_all</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">params</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">params_free</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span>
+            <span class="n">params_all</span><span class="p">[</span><span class="n">free</span><span class="p">]</span> <span class="o">=</span> <span class="n">params_free</span>
+            <span class="k">return</span> <span class="n">func</span><span class="p">(</span><span class="n">params_all</span><span class="p">)</span>
+
+        <span class="n">cov_params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">cov_params</span><span class="p">())[</span><span class="n">np</span><span class="o">.</span><span class="n">ix_</span><span class="p">(</span><span class="n">free</span><span class="p">,</span> <span class="n">free</span><span class="p">)]</span>
+        <span class="k">return</span> <span class="n">NonlinearDeltaCov</span><span class="p">(</span><span class="n">func_free</span><span class="p">,</span> <span class="n">params</span><span class="p">[</span><span class="n">free</span><span class="p">],</span> <span class="n">cov_params</span><span class="p">)</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">TruncatedLFGenericResults</span><span class="p">(</span><span class="n">_AlphaBoundaryResultsMixin</span><span class="p">,</span> <span class="n">CountResults</span><span class="p">):</span>
     <span class="vm">__doc__</span> <span class="o">=</span> <span class="n">_discrete_results_docs</span> <span class="o">%</span> <span class="p">{</span>
         <span class="s2">"one_line_description"</span><span class="p">:</span> <span class="s2">"A results class for Generic Truncated"</span><span class="p">,</span>
         <span class="s2">"extra_attr"</span><span class="p">:</span> <span class="s2">""</span><span class="p">}</span>
@@ -2409,7 +2536,7 @@
 
 <div class="viewcode-block" id="HurdleCountResults">
 <a class="viewcode-back" href="../../../generated/statsmodels.discrete.truncated_model.HurdleCountResults.html#statsmodels.discrete.truncated_model.HurdleCountResults">[docs]</a>
-<span class="k">class</span><span class="w"> </span><span class="nc">HurdleCountResults</span><span class="p">(</span><span class="n">CountResults</span><span class="p">):</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">HurdleCountResults</span><span class="p">(</span><span class="n">_AlphaBoundaryResultsMixin</span><span class="p">,</span> <span class="n">CountResults</span><span class="p">):</span>
     <span class="vm">__doc__</span> <span class="o">=</span> <span class="n">_discrete_results_docs</span> <span class="o">%</span> <span class="p">{</span>
         <span class="s2">"one_line_description"</span><span class="p">:</span> <span class="s2">"A results class for Hurdle model"</span><span class="p">,</span>
         <span class="s2">"extra_attr"</span><span class="p">:</span> <span class="s2">""</span><span class="p">}</span>
