@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.discrete.truncated_model &#8212; statsmodels 0.16.0 (+8046)</title>
+    <title>statsmodels.discrete.truncated_model &#8212; statsmodels 0.16.0 (+8056)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8046)" />
+  <meta name="docsearch:version" content="0.16.0 (+8056)" />
     <meta name="docbuild:last-update" content="Dec 28, 2026"/>
   
     
@@ -678,6 +678,21 @@
             <span class="n">exposure</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">exposure</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">exposure</span>
 
+    <span class="k">def</span><span class="w"> </span><span class="nf">_truncated_models</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="c1"># The main model for each of the truncated counts as endog</span>
+        <span class="c1"># TODO: can we rewrite this without creating new models</span>
+        <span class="c1"># the models for the truncated counts need the same `p` as model_main</span>
+        <span class="n">init_kwds</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">_get_init_kwds</span><span class="p">()</span>
+        <span class="n">kwds</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"p"</span><span class="p">:</span> <span class="n">init_kwds</span><span class="p">[</span><span class="s2">"p"</span><span class="p">]}</span> <span class="k">if</span> <span class="s2">"p"</span> <span class="ow">in</span> <span class="n">init_kwds</span> <span class="k">else</span> <span class="p">{}</span>
+        <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">trunc</span> <span class="o">+</span> <span class="mi">1</span><span class="p">):</span>
+            <span class="k">yield</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="vm">__class__</span><span class="p">(</span>
+                <span class="n">np</span><span class="o">.</span><span class="n">ones_like</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">)</span> <span class="o">*</span> <span class="n">i</span><span class="p">,</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span>
+                <span class="n">offset</span><span class="o">=</span><span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"offset"</span><span class="p">,</span> <span class="kc">None</span><span class="p">),</span>
+                <span class="n">exposure</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_exposure_main</span><span class="p">(),</span>
+                <span class="o">**</span><span class="n">kwds</span><span class="p">,</span>
+                <span class="p">)</span>
+
     <span class="k">def</span><span class="w"> </span><span class="nf">loglike</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Log-likelihood of Generic Truncated model.</span>
@@ -711,20 +726,11 @@
 <span class="sd">        """</span>
         <span class="n">llf_main</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">loglikeobs</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
 
-        <span class="n">yt</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">trunc</span> <span class="o">+</span> <span class="mi">1</span>
-
-        <span class="c1"># equivalent ways to compute truncation probability</span>
-        <span class="c1"># pmf0 = np.zeros_like(self.endog, dtype=np.float64)</span>
-        <span class="c1"># for i in range(self.trunc + 1):</span>
-        <span class="c1">#     model = self.model_main.__class__(np.ones_like(self.endog) * i,</span>
-        <span class="c1">#                                       self.exog)</span>
-        <span class="c1">#     pmf0 += np.exp(model.loglikeobs(params))</span>
-        <span class="c1">#</span>
-        <span class="c1"># pmf1 = self.model_main.predict(</span>
-        <span class="c1">#     params, which="prob", y_values=np.arange(yt)).sum(-1)</span>
-
-        <span class="n">pmf</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span>
-            <span class="n">params</span><span class="p">,</span> <span class="n">which</span><span class="o">=</span><span class="s2">"prob-base"</span><span class="p">,</span> <span class="n">y_values</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">yt</span><span class="p">))</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">)</span>
+        <span class="c1"># The probabilities of predict are not accurate if alpha of a negative</span>
+        <span class="c1"># binomial model is almost 0, and can be 1</span>
+        <span class="n">pmf</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros_like</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">model</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_truncated_models</span><span class="p">():</span>
+            <span class="n">pmf</span> <span class="o">+=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">loglikeobs</span><span class="p">(</span><span class="n">params</span><span class="p">))</span>
 
         <span class="c1"># Skip pmf = 1 to avoid warnings</span>
         <span class="n">log_1_m_pmf</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full_like</span><span class="p">(</span><span class="n">pmf</span><span class="p">,</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">inf</span><span class="p">)</span>
@@ -754,19 +760,8 @@
         <span class="n">score_main</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">score_obs</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
 
         <span class="n">pmf</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros_like</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span>
-        <span class="c1"># TODO: can we rewrite to following without creating new models</span>
         <span class="n">score_trunc</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros_like</span><span class="p">(</span><span class="n">score_main</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span>
-        <span class="c1"># the models for the truncated counts need the same `p` as model_main</span>
-        <span class="n">init_kwds</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">_get_init_kwds</span><span class="p">()</span>
-        <span class="n">kwds</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"p"</span><span class="p">:</span> <span class="n">init_kwds</span><span class="p">[</span><span class="s2">"p"</span><span class="p">]}</span> <span class="k">if</span> <span class="s2">"p"</span> <span class="ow">in</span> <span class="n">init_kwds</span> <span class="k">else</span> <span class="p">{}</span>
-        <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">trunc</span> <span class="o">+</span> <span class="mi">1</span><span class="p">):</span>
-            <span class="n">model</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="vm">__class__</span><span class="p">(</span>
-                <span class="n">np</span><span class="o">.</span><span class="n">ones_like</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">)</span> <span class="o">*</span> <span class="n">i</span><span class="p">,</span>
-                <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span>
-                <span class="n">offset</span><span class="o">=</span><span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"offset"</span><span class="p">,</span> <span class="kc">None</span><span class="p">),</span>
-                <span class="n">exposure</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_exposure_main</span><span class="p">(),</span>
-                <span class="o">**</span><span class="n">kwds</span><span class="p">,</span>
-                <span class="p">)</span>
+        <span class="k">for</span> <span class="n">model</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_truncated_models</span><span class="p">():</span>
             <span class="n">pmf_i</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">loglikeobs</span><span class="p">(</span><span class="n">params</span><span class="p">))</span>
             <span class="n">score_trunc</span> <span class="o">+=</span> <span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">score_obs</span><span class="p">(</span><span class="n">params</span><span class="p">)</span><span class="o">.</span><span class="n">T</span> <span class="o">*</span> <span class="n">pmf_i</span><span class="p">)</span><span class="o">.</span><span class="n">T</span>
             <span class="n">pmf</span> <span class="o">+=</span> <span class="n">pmf_i</span>
@@ -1617,6 +1612,7 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">k_extra</span> <span class="o">=</span> <span class="n">k_extra</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">k_extra</span>
         <span class="k">if</span> <span class="n">k_extra</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">exog_names</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">exog_names</span><span class="p">[</span><span class="o">-</span><span class="n">k_extra</span><span class="p">:])</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_nonnegative_alpha</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model_main</span><span class="o">.</span><span class="n">_nonnegative_alpha</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">result_class</span> <span class="o">=</span> <span class="n">TruncatedLFGenericResults</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">result_class_wrapper</span> <span class="o">=</span> <span class="n">TruncatedLFGenericResultsWrapper</span>
@@ -2096,6 +2092,10 @@
         <span class="n">start_params2</span> <span class="o">=</span> <span class="n">results2</span><span class="o">.</span><span class="n">params</span>
         <span class="n">start_params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">start_params1</span><span class="p">,</span> <span class="n">start_params2</span><span class="p">)</span>
 
+        <span class="c1"># the extra parameters are the dispersions of the two components</span>
+        <span class="n">lower</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">k_params</span><span class="p">,</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">inf</span><span class="p">)</span>
+        <span class="n">lower</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">k_exog</span> <span class="p">:</span> <span class="n">k_zero</span><span class="p">]</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="n">lower</span><span class="p">[</span><span class="n">k_zero</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_exog</span> <span class="p">:]</span> <span class="o">=</span> <span class="mi">0</span>
         <span class="n">cntfit</span> <span class="o">=</span> <span class="nb">super</span><span class="p">(</span><span class="n">CountModel</span><span class="p">,</span> <span class="bp">self</span><span class="p">)</span><span class="o">.</span><span class="n">fit_regularized</span><span class="p">(</span>
             <span class="n">start_params</span><span class="o">=</span><span class="n">start_params</span><span class="p">,</span>
             <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span>
@@ -2108,6 +2108,7 @@
             <span class="n">auto_trim_tol</span><span class="o">=</span><span class="n">auto_trim_tol</span><span class="p">,</span>
             <span class="n">size_trim_tol</span><span class="o">=</span><span class="n">size_trim_tol</span><span class="p">,</span>
             <span class="n">qc_tol</span><span class="o">=</span><span class="n">qc_tol</span><span class="p">,</span>
+            <span class="n">lower</span><span class="o">=</span><span class="n">lower</span><span class="p">,</span>
             <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="c1"># params comes from this joint refit, not from either component fit,</span>
