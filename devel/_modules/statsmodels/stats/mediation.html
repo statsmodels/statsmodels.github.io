@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.stats.mediation &#8212; statsmodels 0.16.0 (+8117)</title>
+    <title>statsmodels.stats.mediation &#8212; statsmodels 0.16.0 (+8122)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8117)" />
+  <meta name="docsearch:version" content="0.16.0 (+8122)" />
     <meta name="docbuild:last-update" content="Dec 29, 2026"/>
   
     
@@ -582,9 +582,34 @@
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">sparse</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.graphics.utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">maybe_name_or_idx</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.regression.mixed_linear_model</span><span class="w"> </span><span class="kn">import</span> <span class="n">VCSpec</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.rng_qrng</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_random_state</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_resample_exog_vc</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">rows</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Variance components of a MixedLM for the resampled rows</span>
+
+<span class="sd">    The design matrices are split by group, with the rows of a group in the</span>
+<span class="sd">    order of the data.</span>
+<span class="sd">    """</span>
+    <span class="n">exog_vc</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">exog_vc</span>
+    <span class="n">groups</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">groups</span><span class="p">)[</span><span class="n">rows</span><span class="p">]</span>
+    <span class="n">position</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">groups</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">int</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">ix</span> <span class="ow">in</span> <span class="n">model</span><span class="o">.</span><span class="n">row_indices</span><span class="o">.</span><span class="n">values</span><span class="p">():</span>
+        <span class="n">position</span><span class="p">[</span><span class="n">ix</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">ix</span><span class="p">))</span>
+    <span class="n">drawn</span> <span class="o">=</span> <span class="p">[</span><span class="n">position</span><span class="p">[</span><span class="n">rows</span><span class="p">[</span><span class="n">groups</span> <span class="o">==</span> <span class="n">group</span><span class="p">]]</span> <span class="k">for</span> <span class="n">group</span> <span class="ow">in</span> <span class="n">model</span><span class="o">.</span><span class="n">group_labels</span><span class="p">]</span>
+    <span class="c1"># a group without any resampled row is not part of the new model</span>
+    <span class="n">keep</span> <span class="o">=</span> <span class="p">[</span><span class="n">i</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">ix</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">drawn</span><span class="p">)</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">ix</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">]</span>
+    <span class="n">mats</span> <span class="o">=</span> <span class="p">[</span>
+        <span class="p">[(</span><span class="n">m</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="o">.</span><span class="n">tocsr</span><span class="p">()</span> <span class="k">if</span> <span class="n">sparse</span><span class="o">.</span><span class="n">issparse</span><span class="p">(</span><span class="n">m</span><span class="p">[</span><span class="n">i</span><span class="p">])</span> <span class="k">else</span> <span class="n">m</span><span class="p">[</span><span class="n">i</span><span class="p">])[</span><span class="n">drawn</span><span class="p">[</span><span class="n">i</span><span class="p">]]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">keep</span><span class="p">]</span>
+        <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="n">exog_vc</span><span class="o">.</span><span class="n">mats</span>
+    <span class="p">]</span>
+    <span class="n">colnames</span> <span class="o">=</span> <span class="p">[[</span><span class="n">names</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">keep</span><span class="p">]</span> <span class="k">for</span> <span class="n">names</span> <span class="ow">in</span> <span class="n">exog_vc</span><span class="o">.</span><span class="n">colnames</span><span class="p">]</span>
+    <span class="k">return</span> <span class="n">VCSpec</span><span class="p">(</span><span class="n">exog_vc</span><span class="o">.</span><span class="n">names</span><span class="p">,</span> <span class="n">colnames</span><span class="p">,</span> <span class="n">mats</span><span class="p">)</span>
 
 
 <div class="viewcode-block" id="Mediation">
@@ -892,10 +917,15 @@
                 <span class="n">ii</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">integers</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">endog</span><span class="p">),</span> <span class="nb">len</span><span class="p">(</span><span class="n">endog</span><span class="p">))</span>
             <span class="n">endog</span> <span class="o">=</span> <span class="n">endog</span><span class="p">[</span><span class="n">ii</span><span class="p">]</span>
             <span class="n">exog</span> <span class="o">=</span> <span class="n">exog</span><span class="p">[</span><span class="n">ii</span><span class="p">,</span> <span class="p">:]</span>
-            <span class="c1"># The weights of a WLS model follow the resampled rows. OLS has no</span>
-            <span class="c1"># weights argument, so it is not affected.</span>
-            <span class="k">if</span> <span class="s2">"weights"</span> <span class="ow">in</span> <span class="n">init_kwargs</span><span class="p">:</span>
-                <span class="n">init_kwargs</span><span class="p">[</span><span class="s2">"weights"</span><span class="p">]</span> <span class="o">=</span> <span class="n">init_kwargs</span><span class="p">[</span><span class="s2">"weights"</span><span class="p">][</span><span class="n">ii</span><span class="p">]</span>
+            <span class="c1"># The other inputs by observation follow the resampled rows. Those</span>
+            <span class="c1"># of GLM, GEE and ProcessMLE are not all listed in _row_inputs.</span>
+            <span class="n">extra</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"n_trials"</span><span class="p">,</span> <span class="s2">"dep_data"</span><span class="p">,</span> <span class="s2">"exog_scale"</span><span class="p">,</span> <span class="s2">"exog_smooth"</span><span class="p">,</span> <span class="s2">"exog_noise"</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">key</span> <span class="ow">in</span> <span class="p">(</span><span class="o">*</span><span class="n">model</span><span class="o">.</span><span class="n">_row_inputs</span><span class="p">,</span> <span class="o">*</span><span class="n">extra</span><span class="p">):</span>
+                <span class="n">value</span> <span class="o">=</span> <span class="n">init_kwargs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">key</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+                    <span class="n">init_kwargs</span><span class="p">[</span><span class="n">key</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">value</span><span class="p">)[</span><span class="n">ii</span><span class="p">]</span>
+            <span class="k">if</span> <span class="s2">"exog_vc"</span> <span class="ow">in</span> <span class="n">init_kwargs</span> <span class="ow">and</span> <span class="n">model</span><span class="o">.</span><span class="n">exog_vc</span><span class="o">.</span><span class="n">names</span><span class="p">:</span>
+                <span class="n">init_kwargs</span><span class="p">[</span><span class="s2">"exog_vc"</span><span class="p">]</span> <span class="o">=</span> <span class="n">_resample_exog_vc</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">ii</span><span class="p">)</span>
         <span class="n">outcome_model</span> <span class="o">=</span> <span class="n">klass</span><span class="p">(</span><span class="n">endog</span><span class="p">,</span> <span class="n">exog</span><span class="p">,</span> <span class="o">**</span><span class="n">init_kwargs</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">outcome_model</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="o">**</span><span class="n">fit_kwargs</span><span class="p">)</span>
 
@@ -920,7 +950,13 @@
 
 <span class="sd">                For WLS models, the bootstrap now resamples the weights</span>
 <span class="sd">                with the observations. Previously the weights stayed in</span>
-<span class="sd">                their original order.</span>
+<span class="sd">                their original order. The same applies to the other inputs</span>
+<span class="sd">                with one row for each observation, such as the offset,</span>
+<span class="sd">                exposure and weights of a GLM, a discrete model or a GEE,</span>
+<span class="sd">                the number of trials of a GLM, and the groups, ``exog_re``</span>
+<span class="sd">                and variance components of a MixedLM. The bootstrap of a</span>
+<span class="sd">                PHReg or GEE model without weights no longer raises a</span>
+<span class="sd">                ``TypeError``.</span>
 <span class="sd">        n_rep : int, optional</span>
 <span class="sd">            The number of simulation replications.</span>
 <span class="sd">        rng : int, array_like of int, numpy.random.Generator, numpy.random.RandomState, optional</span>
@@ -934,6 +970,24 @@
 <span class="sd">        -------</span>
 <span class="sd">        MediationResults</span>
 <span class="sd">            Results of the mediation analysis.</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        The bootstrap draws single observations, also if the model has groups.</span>
+<span class="sd">        They are drawn from all groups together: each drawn observation keeps</span>
+<span class="sd">        its group, and a group without any drawn observation is left out.</span>
+<span class="sd">        Whole groups are not resampled. The intervals do not contain the</span>
+<span class="sd">        variation between the groups, so they can be far too narrow if the</span>
+<span class="sd">        exposure is constant within the groups. The parametric method takes</span>
+<span class="sd">        this variation from the covariance of the estimated parameters.</span>
+
+<span class="sd">        An observation can be drawn more than once, and then the times within</span>
+<span class="sd">        its group are not distinct. The bootstrap therefore raises an error for</span>
+<span class="sd">        ``GEE`` with ``Autoregressive(grid=False)``, the default of</span>
+<span class="sd">        ``Autoregressive``, and often for ``ProcessMLE``. It also raises an</span>
+<span class="sd">        error for ``GEE`` with ``Equivalence``.</span>
+<span class="sd">        ``GLS``, ``GLSAR``, ``OrdinalGEE``, ``NominalGEE`` and ``GEE`` with a</span>
+<span class="sd">        `constraint` raise an error with both methods.</span>
 <span class="sd">        """</span>
 
         <span class="n">rng</span> <span class="o">=</span> <span class="n">check_random_state</span><span class="p">(</span><span class="n">rng</span><span class="p">)</span>
