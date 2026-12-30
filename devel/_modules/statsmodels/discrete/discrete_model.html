@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.discrete.discrete_model &#8212; statsmodels 0.16.0 (+8205)</title>
+    <title>statsmodels.discrete.discrete_model &#8212; statsmodels 0.16.0 (+8232)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8205)" />
+  <meta name="docsearch:version" content="0.16.0 (+8232)" />
     <meta name="docbuild:last-update" content="Dec 30, 2026"/>
   
     
@@ -613,6 +613,7 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.formula._manager</span><span class="w"> </span><span class="kn">import</span> <span class="n">FormulaManager</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.genmod.generalized_linear_model</span><span class="w"> </span><span class="kn">import</span> <span class="n">_one_column_as_1d</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">statsmodels.regression.linear_model</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">lm</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.stats._delta_method</span><span class="w"> </span><span class="kn">import</span> <span class="n">NonlinearDeltaCov</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools</span><span class="w"> </span><span class="kn">import</span> <span class="n">data</span> <span class="k">as</span> <span class="n">data_tools</span><span class="p">,</span> <span class="n">tools</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._decorators</span><span class="w"> </span><span class="kn">import</span> <span class="n">_returns_python_scalars</span><span class="p">,</span> <span class="n">cache_readonly</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._validation</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
@@ -930,6 +931,10 @@
         <span class="k">if</span> <span class="n">exposure</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">is_named</span> <span class="o">=</span> <span class="n">data_tools</span><span class="o">.</span><span class="n">is_series</span><span class="p">(</span><span class="n">exposure</span><span class="p">)</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_exposure_name</span> <span class="o">=</span> <span class="n">exposure</span><span class="o">.</span><span class="n">name</span> <span class="k">if</span> <span class="n">is_named</span> <span class="k">else</span> <span class="s2">"exposure"</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_alpha_index</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="c1"># positions in params of the alpha that must not be negative</span>
+        <span class="k">return</span> <span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_nonnegative_alpha</span> <span class="k">else</span> <span class="p">[]</span>
 
 <div class="viewcode-block" id="DiscreteModel.initialize">
 <a class="viewcode-back" href="../../../generated/statsmodels.discrete.discrete_model.DiscreteModel.initialize.html#statsmodels.discrete.count_model.DiscreteModel.initialize">[docs]</a>
@@ -2159,16 +2164,18 @@
         <span class="k">if</span> <span class="ow">not</span> <span class="n">skip_hessian</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_cov_params_from_hessian</span><span class="p">(</span><span class="n">mlefit</span><span class="o">.</span><span class="n">_results</span><span class="p">)</span>
 
-    <span class="k">def</span><span class="w"> </span><span class="nf">_cov_params_from_hessian</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">results</span><span class="p">,</span> <span class="n">drop_last</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_cov_params_from_hessian</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">results</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Set normalized_cov_params of results from the Hessian at its params</span>
 
 <span class="sd">        As ``LikelihoodModel.fit`` does, the covariance is the inverse of the</span>
 <span class="sd">        negative Hessian if that is positive definite. Otherwise a</span>
 <span class="sd">        HessianInversionWarning is issued and the covariance is not changed.</span>
-<span class="sd">        If ``drop_last`` is True, the last parameter is held fixed and its</span>
-<span class="sd">        entries in the covariance are nan.</span>
+<span class="sd">        An estimate of alpha = 0 is on the bound. It is held fixed, so that the</span>
+<span class="sd">        covariance of the other parameters is that of the model at alpha = 0,</span>
+<span class="sd">        and the entries of alpha are nan.</span>
 <span class="sd">        """</span>
+        <span class="n">drop_last</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_nonnegative_alpha</span> <span class="ow">and</span> <span class="n">results</span><span class="o">.</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="mi">0</span>
         <span class="n">hessian</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">hessian</span><span class="p">(</span><span class="n">results</span><span class="o">.</span><span class="n">params</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">drop_last</span><span class="p">:</span>
             <span class="n">hessian</span> <span class="o">=</span> <span class="n">hessian</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
@@ -5168,7 +5175,8 @@
 <span class="s2">    positive at its estimate with alpha = 0, ``fit`` returns that estimate,</span>
 <span class="s2">    with every ``method``, whenever the log-likelihood at the estimate of</span>
 <span class="s2">    the optimizer is nan or not higher. The covariance of the parameters is</span>
-<span class="s2">    then computed from the Hessian at alpha = 0, and ``mle_retvals`` holds</span>
+<span class="s2">    then that of the Poisson model, with alpha fixed at 0 and nan as its</span>
+<span class="s2">    standard error, and ``mle_retvals`` holds</span>
 <span class="s2">    only ``converged``, True, and ``warnflag``, 0. With ``maxiter=0`` no</span>
 <span class="s2">    optimization runs, and ``fit`` returns the results at ``start_params``.</span>
 <span class="s2">    At alpha = 0, ``get_distribution`` and ``predict(which="prob")`` give</span>
@@ -5189,6 +5197,12 @@
 <span class="s2">       log-likelihood, or with ``method="ncg"`` at a log-likelihood of nan.</span>
 <span class="s2">       At alpha = 0, ``get_distribution`` and ``predict(which="prob")``</span>
 <span class="s2">       returned nan.</span>
+
+<span class="s2">    .. versionchanged:: 0.16.0</span>
+
+<span class="s2">       At alpha = 0, the default and the robust covariances keep alpha fixed.</span>
+<span class="s2">       They counted it as free, and the default covariance was nan if the</span>
+<span class="s2">       Hessian was not negative definite, as with underdispersed counts.</span>
 
 <span class="s2">    References</span>
 <span class="s2">    ----------</span>
@@ -6478,7 +6492,8 @@
 <span class="sd">        estimate with alpha = 0, the fit returns that estimate, with every</span>
 <span class="sd">        ``method``, whenever the log-likelihood at the estimate of the</span>
 <span class="sd">        optimizer is nan or not higher. The covariance of the parameters is</span>
-<span class="sd">        then computed from the Hessian at alpha = 0, and ``mle_retvals``</span>
+<span class="sd">        then that of the Poisson model, with alpha fixed at 0 and nan as its</span>
+<span class="sd">        standard error, and ``mle_retvals``</span>
 <span class="sd">        holds only ``converged``, True, and ``warnflag``, 0. With</span>
 <span class="sd">        ``maxiter=0`` no optimization runs, and the fit returns the results</span>
 <span class="sd">        at ``start_params``. At alpha = 0, ``get_distribution`` and</span>
@@ -6491,6 +6506,12 @@
 <span class="sd">           the log-likelihood, or at a negative alpha with a log-likelihood</span>
 <span class="sd">           of nan. At alpha = 0, ``get_distribution`` and</span>
 <span class="sd">           ``predict(which="prob")`` returned nan.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           At alpha = 0, the default and the robust covariances keep alpha fixed.</span>
+<span class="sd">           They counted it as free, and the default covariance was nan if the</span>
+<span class="sd">           Hessian was not negative definite, as with underdispersed counts.</span>
 <span class="sd">        """</span>
         <span class="n">use_transparams</span> <span class="o">=</span> <span class="n">bool_like</span><span class="p">(</span><span class="n">use_transparams</span><span class="p">,</span> <span class="s2">"use_transparams"</span><span class="p">,</span> <span class="n">optional</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">use_transparams</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
@@ -7650,9 +7671,34 @@
 
 
 
+<span class="k">class</span><span class="w"> </span><span class="nc">_AlphaBoundaryResultsMixin</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Delta method for results that can have a dispersion parameter of 0</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_get_wald_nonlinear</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">func</span><span class="p">,</span> <span class="n">deriv</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+        <span class="c1"># At alpha = 0, the Poisson limit, the covariance of alpha is nan and a</span>
+        <span class="c1"># numerical derivative with respect to alpha is not accurate. The</span>
+        <span class="c1"># delta method keeps this alpha fixed.</span>
+        <span class="n">params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">params</span><span class="p">)</span>
+        <span class="n">free</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">params</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">bool</span><span class="p">)</span>
+        <span class="n">free</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">_alpha_index</span><span class="p">()]</span> <span class="o">=</span> <span class="kc">False</span>
+        <span class="n">free</span> <span class="o">|=</span> <span class="n">params</span> <span class="o">!=</span> <span class="mi">0</span>
+        <span class="k">if</span> <span class="n">free</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">or</span> <span class="n">deriv</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">return</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">_get_wald_nonlinear</span><span class="p">(</span><span class="n">func</span><span class="p">,</span> <span class="n">deriv</span><span class="o">=</span><span class="n">deriv</span><span class="p">)</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">func_free</span><span class="p">(</span><span class="n">params_free</span><span class="p">):</span>
+            <span class="n">params_all</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">params</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">params_free</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span>
+            <span class="n">params_all</span><span class="p">[</span><span class="n">free</span><span class="p">]</span> <span class="o">=</span> <span class="n">params_free</span>
+            <span class="k">return</span> <span class="n">func</span><span class="p">(</span><span class="n">params_all</span><span class="p">)</span>
+
+        <span class="n">cov_params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">cov_params</span><span class="p">())[</span><span class="n">np</span><span class="o">.</span><span class="n">ix_</span><span class="p">(</span><span class="n">free</span><span class="p">,</span> <span class="n">free</span><span class="p">)]</span>
+        <span class="k">return</span> <span class="n">NonlinearDeltaCov</span><span class="p">(</span><span class="n">func_free</span><span class="p">,</span> <span class="n">params</span><span class="p">[</span><span class="n">free</span><span class="p">],</span> <span class="n">cov_params</span><span class="p">)</span>
+
+
 <div class="viewcode-block" id="NegativeBinomialResults">
 <a class="viewcode-back" href="../../../generated/statsmodels.discrete.discrete_model.NegativeBinomialResults.html#statsmodels.discrete.count_model.NegativeBinomialResults">[docs]</a>
-<span class="k">class</span><span class="w"> </span><span class="nc">NegativeBinomialResults</span><span class="p">(</span><span class="n">CountResults</span><span class="p">):</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">NegativeBinomialResults</span><span class="p">(</span><span class="n">_AlphaBoundaryResultsMixin</span><span class="p">,</span> <span class="n">CountResults</span><span class="p">):</span>
     <span class="vm">__doc__</span> <span class="o">=</span> <span class="n">_discrete_results_docs</span> <span class="o">%</span> <span class="p">{</span>
         <span class="s2">"one_line_description"</span><span class="p">:</span> <span class="s2">"A results class for NegativeBinomial 1 and 2"</span><span class="p">,</span>
         <span class="s2">"extra_attr"</span><span class="p">:</span> <span class="s2">""</span><span class="p">,</span>
@@ -7677,6 +7723,9 @@
 <span class="sd">        This is the delta method standard error, ``bse[-1] / params[-1]``,</span>
 <span class="sd">        inf at alpha = 0.</span>
 <span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="c1"># alpha on the bound has the standard error nan</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
         <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
             <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">bse</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">params</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span></div>
 </div>
