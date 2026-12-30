@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.emplike.descriptive &#8212; statsmodels 0.16.0 (+8286)</title>
+    <title>statsmodels.emplike.descriptive &#8212; statsmodels 0.16.0 (+8291)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8286)" />
+  <meta name="docsearch:version" content="0.16.0 (+8291)" />
     <meta name="docbuild:last-update" content="Dec 30, 2026"/>
   
     
@@ -577,6 +577,7 @@
 <span class="sd">Owen, A. (2001). "Empirical Likelihood." Chapman and Hall</span>
 <span class="sd">"""</span>
 
+<span class="kn">import</span><span class="w"> </span><span class="nn">functools</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">itertools</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">numbers</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">NamedTuple</span>
@@ -898,6 +899,73 @@
 <span class="sd">    """</span>
     <span class="c1"># a margin below the precision of the solution counts as the boundary</span>
     <span class="k">return</span> <span class="n">_hull_margin</span><span class="p">(</span><span class="n">est_vect</span><span class="p">)</span> <span class="o">&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_bracket_limit</span><span class="p">(</span><span class="n">stat</span><span class="p">,</span> <span class="n">estimate</span><span class="p">,</span> <span class="n">bound</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Move a bound outward until it brackets a confidence limit</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    stat : callable</span>
+<span class="sd">        The statistic less the critical value, a function of the parameter.</span>
+<span class="sd">    estimate : float</span>
+<span class="sd">        The estimate of the parameter, where `stat` is negative.</span>
+<span class="sd">    bound : float</span>
+<span class="sd">        The first bound.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    float</span>
+<span class="sd">        The first of `bound` and the bounds at 2, 4, ..., 1024 times its</span>
+<span class="sd">        distance from `estimate` at which `stat` is positive, or the last of</span>
+<span class="sd">        these if it is at none.</span>
+<span class="sd">    """</span>
+    <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">10</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">stat</span><span class="p">(</span><span class="n">bound</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">break</span>
+        <span class="n">bound</span> <span class="o">=</span> <span class="n">estimate</span> <span class="o">+</span> <span class="mi">2</span> <span class="o">*</span> <span class="p">(</span><span class="n">bound</span> <span class="o">-</span> <span class="n">estimate</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">bound</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_feasible_means</span><span class="p">(</span><span class="n">endog</span><span class="p">,</span> <span class="n">var</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Intervals of the means of weighted data with a given variance</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    endog : ndarray</span>
+<span class="sd">        The data, 1-d.</span>
+<span class="sd">    var : float</span>
+<span class="sd">        The variance of the weighted data.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    ndarray</span>
+<span class="sd">        The lower and the upper ends of the intervals, in two columns.  These</span>
+<span class="sd">        can be equal.  The only row is the middle of the range if the</span>
+<span class="sd">        variance is not between 0 and its maximum.</span>
+
+<span class="sd">    Notes</span>
+<span class="sd">    -----</span>
+<span class="sd">    With the mean m the variance is at most (max - m) * (m - min), and at</span>
+<span class="sd">    least (b - m) * (m - a) for the neighboring observations a &lt; m &lt; b.  A</span>
+<span class="sd">    variance that is small relative to the gaps between the observations thus</span>
+<span class="sd">    leaves several intervals.</span>
+<span class="sd">    """</span>
+    <span class="n">values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="n">endog</span><span class="p">)</span>
+    <span class="n">middle</span> <span class="o">=</span> <span class="p">(</span><span class="n">values</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">+</span> <span class="n">values</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span> <span class="o">/</span> <span class="mi">2</span>
+    <span class="n">outer2</span> <span class="o">=</span> <span class="p">((</span><span class="n">values</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">values</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span> <span class="o">/</span> <span class="mi">2</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">-</span> <span class="n">var</span>
+    <span class="k">if</span> <span class="n">var</span> <span class="o">&lt;=</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">outer2</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="n">middle</span><span class="p">,</span> <span class="n">middle</span><span class="p">]])</span>
+    <span class="n">outer</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">outer2</span><span class="p">)</span>
+    <span class="n">center</span> <span class="o">=</span> <span class="p">(</span><span class="n">values</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span> <span class="o">+</span> <span class="n">values</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span> <span class="o">/</span> <span class="mi">2</span>
+    <span class="n">half</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">values</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span>
+    <span class="n">wide</span> <span class="o">=</span> <span class="n">half</span><span class="o">**</span><span class="mi">2</span> <span class="o">&gt;</span> <span class="n">var</span>
+    <span class="n">root</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">half</span><span class="p">[</span><span class="n">wide</span><span class="p">]</span> <span class="o">**</span> <span class="mi">2</span> <span class="o">-</span> <span class="n">var</span><span class="p">)</span>
+    <span class="n">low</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">middle</span> <span class="o">-</span> <span class="n">outer</span><span class="p">,</span> <span class="n">center</span><span class="p">[</span><span class="n">wide</span><span class="p">]</span> <span class="o">+</span> <span class="n">root</span><span class="p">)</span>
+    <span class="n">upp</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">center</span><span class="p">[</span><span class="n">wide</span><span class="p">]</span> <span class="o">-</span> <span class="n">root</span><span class="p">,</span> <span class="n">middle</span> <span class="o">+</span> <span class="n">outer</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">column_stack</span><span class="p">((</span><span class="n">low</span><span class="p">,</span> <span class="n">upp</span><span class="p">))[</span><span class="n">low</span> <span class="o">&lt;=</span> <span class="n">upp</span><span class="p">]</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_line_sign</span><span class="p">(</span><span class="n">endog</span><span class="p">):</span>
@@ -2312,6 +2380,13 @@
 <span class="sd">           converges close to the bound.  A `sig2_0` close to it gave a large</span>
 <span class="sd">           statistic, with weights that did not sum to 1.</span>
 
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           The statistic is minimized over the mean, where it can have</span>
+<span class="sd">           several local minima.  The search starts from the best of a grid</span>
+<span class="sd">           of means.  It could stop at a local minimum without a warning, so</span>
+<span class="sd">           that the statistic was too large.</span>
+
 <span class="sd">        Examples</span>
 <span class="sd">        --------</span>
 <span class="sd">        &gt;&gt;&gt; import numpy as np</span>
@@ -2325,19 +2400,38 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">sig2_0</span> <span class="o">=</span> <span class="n">sig2_0</span>
         <span class="n">mu_max</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">)</span>
         <span class="n">mu_min</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">)</span>
+
+        <span class="k">def</span><span class="w"> </span><span class="nf">objective</span><span class="p">(</span><span class="n">mean</span><span class="p">):</span>
+            <span class="n">llr</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_opt_var</span><span class="p">(</span><span class="n">mean</span><span class="p">)</span>
+            <span class="k">return</span> <span class="n">llr</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
+
+        <span class="c1"># The statistic has local minima in the mean: search around the best</span>
+        <span class="c1"># of about 40 means that can have the variance</span>
+        <span class="n">intervals</span> <span class="o">=</span> <span class="n">_feasible_means</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">sig2_0</span><span class="p">)</span>
+        <span class="n">length</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">intervals</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">intervals</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">])</span> <span class="ow">or</span> <span class="mf">1.0</span>
+        <span class="n">best</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
+        <span class="n">low</span><span class="p">,</span> <span class="n">upp</span> <span class="o">=</span> <span class="n">intervals</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="k">for</span> <span class="n">start</span><span class="p">,</span> <span class="n">stop</span> <span class="ow">in</span> <span class="n">intervals</span><span class="p">:</span>
+            <span class="n">num</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">ceil</span><span class="p">(</span><span class="mi">40</span> <span class="o">*</span> <span class="p">(</span><span class="n">stop</span> <span class="o">-</span> <span class="n">start</span><span class="p">)</span> <span class="o">/</span> <span class="n">length</span><span class="p">)),</span> <span class="mi">1</span><span class="p">)</span>
+            <span class="n">grid</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="n">stop</span><span class="p">,</span> <span class="n">num</span> <span class="o">+</span> <span class="mi">2</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">grid</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span><span class="p">):</span>
+                <span class="n">llr</span> <span class="o">=</span> <span class="n">objective</span><span class="p">(</span><span class="n">grid</span><span class="p">[</span><span class="n">i</span><span class="p">])</span>
+                <span class="k">if</span> <span class="n">llr</span> <span class="o">&lt;</span> <span class="n">best</span><span class="p">:</span>
+                    <span class="n">best</span><span class="p">,</span> <span class="n">mean</span><span class="p">,</span> <span class="n">low</span><span class="p">,</span> <span class="n">upp</span> <span class="o">=</span> <span class="n">llr</span><span class="p">,</span> <span class="n">grid</span><span class="p">[</span><span class="n">i</span><span class="p">],</span> <span class="n">grid</span><span class="p">[</span><span class="n">i</span> <span class="o">-</span> <span class="mi">1</span><span class="p">],</span> <span class="n">grid</span><span class="p">[</span><span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span>
         <span class="c1"># the default tolerance for the mean in the units of the data</span>
         <span class="n">res</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">fminbound</span><span class="p">(</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_opt_var</span><span class="p">,</span>
-            <span class="n">mu_min</span><span class="p">,</span>
-            <span class="n">mu_max</span><span class="p">,</span>
+            <span class="n">objective</span><span class="p">,</span>
+            <span class="n">low</span><span class="p">,</span>
+            <span class="n">upp</span><span class="p">,</span>
             <span class="n">xtol</span><span class="o">=</span><span class="mf">1e-5</span> <span class="o">*</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="o">.</span><span class="n">std</span><span class="p">()</span> <span class="ow">or</span> <span class="mf">1.0</span><span class="p">),</span>
             <span class="n">full_output</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
             <span class="n">disp</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="c1"># the minimum and the error flag, the second and third of the output</span>
-        <span class="n">llr</span> <span class="o">=</span> <span class="n">res</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">res</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="n">best</span><span class="p">:</span>
+            <span class="n">mean</span> <span class="o">=</span> <span class="n">res</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
         <span class="c1"># the weights at the minimum, not at the last point that was tried</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_opt_var</span><span class="p">(</span><span class="n">res</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+        <span class="n">llr</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_opt_var</span><span class="p">(</span><span class="n">mean</span><span class="p">)</span>
         <span class="n">bound</span> <span class="o">=</span> <span class="p">((</span><span class="n">mu_max</span> <span class="o">-</span> <span class="n">mu_min</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span> <span class="ow">and</span> <span class="p">(</span>
             <span class="n">sig2_0</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">sig2_0</span> <span class="o">&gt;</span> <span class="n">bound</span> <span class="ow">or</span> <span class="n">sig2_0</span> <span class="o">==</span> <span class="mi">0</span> <span class="o">&lt;</span> <span class="n">bound</span>
@@ -2370,13 +2464,15 @@
 <span class="sd">            The minimum value the lower confidence interval can</span>
 <span class="sd">            take. The p-value from test_var(lower_bound) must be lower</span>
 <span class="sd">            than the significance level. Default is the lower limit of</span>
-<span class="sd">            the 99.98% confidence interval assuming normality.</span>
+<span class="sd">            the 99.98% confidence interval assuming normality, moved outward</span>
+<span class="sd">            until it brackets the limit.</span>
 
 <span class="sd">        upper_bound : float, optional</span>
 <span class="sd">            The maximum value the upper confidence interval</span>
 <span class="sd">            can take. The p-value from test_var(upper_bound) must be lower</span>
 <span class="sd">            than the significance level.  Default is the upper limit of</span>
-<span class="sd">            the 99.98% confidence interval assuming normality.</span>
+<span class="sd">            the 99.98% confidence interval assuming normality, moved outward</span>
+<span class="sd">            until it brackets the limit.</span>
 
 <span class="sd">        sig : float, optional</span>
 <span class="sd">            The significance level. Default is .05</span>
@@ -2403,21 +2499,31 @@
 <span class="sd">        If the function returns the error f(a) and f(b) must have</span>
 <span class="sd">        different signs, consider lowering lower_bound and raising</span>
 <span class="sd">        upper_bound.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           The default bounds are moved outward until they bracket the</span>
+<span class="sd">           limits.  They were not, so that this error was raised for data</span>
+<span class="sd">           with heavier tails than the normal distribution.</span>
 <span class="sd">        """</span>
         <span class="n">endog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">r0</span> <span class="o">=</span> <span class="n">chi2</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">sig</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="c1"># the bounds and the root finders share the ends of the brackets</span>
+        <span class="n">stat</span> <span class="o">=</span> <span class="n">functools</span><span class="o">.</span><span class="n">cache</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_ci_limits_var</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">upper_bound</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">upper_bound</span> <span class="o">=</span> <span class="p">((</span><span class="bp">self</span><span class="o">.</span><span class="n">nobs</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">endog</span><span class="o">.</span><span class="n">var</span><span class="p">())</span> <span class="o">/</span> <span class="p">(</span>
                 <span class="n">chi2</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mf">0.0001</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">nobs</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
             <span class="p">)</span>
+            <span class="n">upper_bound</span> <span class="o">=</span> <span class="n">_bracket_limit</span><span class="p">(</span><span class="n">stat</span><span class="p">,</span> <span class="n">endog</span><span class="o">.</span><span class="n">var</span><span class="p">(),</span> <span class="n">upper_bound</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">lower_bound</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">lower_bound</span> <span class="o">=</span> <span class="p">((</span><span class="bp">self</span><span class="o">.</span><span class="n">nobs</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">endog</span><span class="o">.</span><span class="n">var</span><span class="p">())</span> <span class="o">/</span> <span class="p">(</span>
                 <span class="n">chi2</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mf">0.9999</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">nobs</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span>
             <span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">r0</span> <span class="o">=</span> <span class="n">chi2</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">sig</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+            <span class="n">lower_bound</span> <span class="o">=</span> <span class="n">_bracket_limit</span><span class="p">(</span><span class="n">stat</span><span class="p">,</span> <span class="n">endog</span><span class="o">.</span><span class="n">var</span><span class="p">(),</span> <span class="n">lower_bound</span><span class="p">)</span>
         <span class="c1"># the default tolerance of brentq in the units of the variance</span>
         <span class="n">xtol</span> <span class="o">=</span> <span class="mf">2e-12</span> <span class="o">*</span> <span class="p">(</span><span class="n">endog</span><span class="o">.</span><span class="n">var</span><span class="p">()</span> <span class="ow">or</span> <span class="mf">1.0</span><span class="p">)</span>
-        <span class="n">llim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_ci_limits_var</span><span class="p">,</span> <span class="n">lower_bound</span><span class="p">,</span> <span class="n">endog</span><span class="o">.</span><span class="n">var</span><span class="p">(),</span> <span class="n">xtol</span><span class="o">=</span><span class="n">xtol</span><span class="p">)</span>
-        <span class="n">ulim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_ci_limits_var</span><span class="p">,</span> <span class="n">endog</span><span class="o">.</span><span class="n">var</span><span class="p">(),</span> <span class="n">upper_bound</span><span class="p">,</span> <span class="n">xtol</span><span class="o">=</span><span class="n">xtol</span><span class="p">)</span>
+        <span class="n">llim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="n">stat</span><span class="p">,</span> <span class="n">lower_bound</span><span class="p">,</span> <span class="n">endog</span><span class="o">.</span><span class="n">var</span><span class="p">(),</span> <span class="n">xtol</span><span class="o">=</span><span class="n">xtol</span><span class="p">)</span>
+        <span class="n">ulim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="n">stat</span><span class="p">,</span> <span class="n">endog</span><span class="o">.</span><span class="n">var</span><span class="p">(),</span> <span class="n">upper_bound</span><span class="p">,</span> <span class="n">xtol</span><span class="o">=</span><span class="n">xtol</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">llim</span><span class="p">,</span> <span class="n">ulim</span></div>
 
 
@@ -2482,6 +2588,8 @@
         <span class="k">return</span> <span class="n">fig</span></div>
 
 
+    <span class="c1"># the logarithm of negative weights, and differences of inf in the search</span>
+    <span class="nd">@np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">invalid</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">)</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">_powell_mean_var</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">opt</span><span class="p">,</span> <span class="n">skew0</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">kurt0</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Minimize a function of the nuisance mean and variance with Powell</span>
@@ -2518,7 +2626,10 @@
         <span class="n">std</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">var</span><span class="p">)</span>
 
         <span class="k">def</span><span class="w"> </span><span class="nf">objective</span><span class="p">(</span><span class="n">params</span><span class="p">):</span>
-            <span class="k">return</span> <span class="n">opt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">mean</span> <span class="o">+</span> <span class="n">std</span> <span class="o">*</span> <span class="n">params</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">var</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="mi">1</span><span class="p">])]))</span>
+            <span class="n">llr</span> <span class="o">=</span> <span class="n">opt</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">mean</span> <span class="o">+</span> <span class="n">std</span> <span class="o">*</span> <span class="n">params</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">var</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="mi">1</span><span class="p">])]))</span>
+            <span class="c1"># Some weights can be negative where the Newton iteration does not</span>
+            <span class="c1"># converge.  They have no likelihood, and nan misleads the search.</span>
+            <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span> <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">new_weights</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span> <span class="k">else</span> <span class="n">llr</span>
 
         <span class="k">def</span><span class="w"> </span><span class="nf">search</span><span class="p">(</span><span class="n">start</span><span class="p">):</span>
             <span class="n">res</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">fmin_powell</span><span class="p">(</span><span class="n">objective</span><span class="p">,</span> <span class="n">start</span><span class="p">,</span> <span class="n">full_output</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">disp</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
@@ -2904,11 +3015,13 @@
 
 <span class="sd">        upper_bound : float, optional</span>
 <span class="sd">            Maximum value of skewness the upper limit can be.</span>
-<span class="sd">            Default is .99 confidence limit assuming normality.</span>
+<span class="sd">            Default is .99 confidence limit assuming normality, moved</span>
+<span class="sd">            outward until it brackets the limit.</span>
 
 <span class="sd">        lower_bound : float, optional</span>
 <span class="sd">            Minimum value of skewness the lower limit can be.</span>
-<span class="sd">            Default is .99 confidence level assuming normality.</span>
+<span class="sd">            Default is .99 confidence level assuming normality, moved</span>
+<span class="sd">            outward until it brackets the limit.</span>
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
@@ -2919,12 +3032,23 @@
 <span class="sd">        -----</span>
 <span class="sd">        If function returns f(a) and f(b) must have different signs, consider</span>
 <span class="sd">        expanding lower and upper bounds</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           The default bounds are moved outward until they bracket the</span>
+<span class="sd">           limits.  They were not, so that this error was raised for many</span>
+<span class="sd">           data sets, mostly with heavier tails than the normal</span>
+<span class="sd">           distribution.</span>
 <span class="sd">        """</span>
         <span class="n">nobs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">nobs</span>
         <span class="n">endog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span>
+        <span class="n">estimate</span> <span class="o">=</span> <span class="n">skew</span><span class="p">(</span><span class="n">endog</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">r0</span> <span class="o">=</span> <span class="n">chi2</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">sig</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="c1"># the bounds and the root finders share the ends of the brackets</span>
+        <span class="n">stat</span> <span class="o">=</span> <span class="n">functools</span><span class="o">.</span><span class="n">cache</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_ci_limits_skew</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">upper_bound</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">upper_bound</span> <span class="o">=</span> <span class="p">(</span>
-                <span class="n">skew</span><span class="p">(</span><span class="n">endog</span><span class="p">)</span>
+                <span class="n">estimate</span>
                 <span class="o">+</span> <span class="mf">2.5</span>
                 <span class="o">*</span> <span class="p">(</span>
                     <span class="p">(</span><span class="mf">6.0</span> <span class="o">*</span> <span class="n">nobs</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">))</span>
@@ -2932,9 +3056,10 @@
                 <span class="p">)</span>
                 <span class="o">**</span> <span class="mf">0.5</span>
             <span class="p">)</span>
+            <span class="n">upper_bound</span> <span class="o">=</span> <span class="n">_bracket_limit</span><span class="p">(</span><span class="n">stat</span><span class="p">,</span> <span class="n">estimate</span><span class="p">,</span> <span class="n">upper_bound</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">lower_bound</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">lower_bound</span> <span class="o">=</span> <span class="p">(</span>
-                <span class="n">skew</span><span class="p">(</span><span class="n">endog</span><span class="p">)</span>
+                <span class="n">estimate</span>
                 <span class="o">-</span> <span class="mf">2.5</span>
                 <span class="o">*</span> <span class="p">(</span>
                     <span class="p">(</span><span class="mf">6.0</span> <span class="o">*</span> <span class="n">nobs</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">))</span>
@@ -2942,9 +3067,9 @@
                 <span class="p">)</span>
                 <span class="o">**</span> <span class="mf">0.5</span>
             <span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">r0</span> <span class="o">=</span> <span class="n">chi2</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">sig</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
-        <span class="n">llim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_ci_limits_skew</span><span class="p">,</span> <span class="n">lower_bound</span><span class="p">,</span> <span class="n">skew</span><span class="p">(</span><span class="n">endog</span><span class="p">))</span>
-        <span class="n">ulim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_ci_limits_skew</span><span class="p">,</span> <span class="n">skew</span><span class="p">(</span><span class="n">endog</span><span class="p">),</span> <span class="n">upper_bound</span><span class="p">)</span>
+            <span class="n">lower_bound</span> <span class="o">=</span> <span class="n">_bracket_limit</span><span class="p">(</span><span class="n">stat</span><span class="p">,</span> <span class="n">estimate</span><span class="p">,</span> <span class="n">lower_bound</span><span class="p">)</span>
+        <span class="n">llim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="n">stat</span><span class="p">,</span> <span class="n">lower_bound</span><span class="p">,</span> <span class="n">estimate</span><span class="p">)</span>
+        <span class="n">ulim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="n">stat</span><span class="p">,</span> <span class="n">estimate</span><span class="p">,</span> <span class="n">upper_bound</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">llim</span><span class="p">,</span> <span class="n">ulim</span></div>
 
 
@@ -2961,11 +3086,13 @@
 
 <span class="sd">        upper_bound : float, optional</span>
 <span class="sd">            Maximum value of kurtosis the upper limit can be.</span>
-<span class="sd">            Default is .99 confidence limit assuming normality.</span>
+<span class="sd">            Default is .99 confidence limit assuming normality, moved</span>
+<span class="sd">            outward until it brackets the limit.</span>
 
 <span class="sd">        lower_bound : float, optional</span>
 <span class="sd">            Minimum value of kurtosis the lower limit can be.</span>
-<span class="sd">            Default is .99 confidence limit assuming normality.</span>
+<span class="sd">            Default is .99 confidence limit assuming normality, moved</span>
+<span class="sd">            outward until it brackets the limit.</span>
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
@@ -2974,44 +3101,53 @@
 
 <span class="sd">        Notes</span>
 <span class="sd">        -----</span>
-<span class="sd">        For small n, upper_bound and lower_bound may have to be</span>
-<span class="sd">        provided by the user.  Consider using test_kurt to find</span>
-<span class="sd">        values close to the desired significance level.</span>
-
 <span class="sd">        If function returns f(a) and f(b) must have different signs, consider</span>
-<span class="sd">        expanding the bounds.</span>
+<span class="sd">        expanding the bounds.  Consider using test_kurt to find values close</span>
+<span class="sd">        to the desired significance level.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           The default bounds are moved outward until they bracket the</span>
+<span class="sd">           limits.  They were not, so that this error was raised for many</span>
+<span class="sd">           data sets, mostly with heavier tails than the normal</span>
+<span class="sd">           distribution.</span>
 <span class="sd">        """</span>
         <span class="n">endog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span>
         <span class="n">nobs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">nobs</span>
-        <span class="k">if</span> <span class="n">upper_bound</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="n">upper_bound</span> <span class="o">=</span> <span class="n">kurtosis</span><span class="p">(</span><span class="n">endog</span><span class="p">)</span> <span class="o">+</span> <span class="p">(</span>
-                <span class="mf">2.5</span>
-                <span class="o">*</span> <span class="p">(</span>
-                    <span class="mf">2.0</span>
-                    <span class="o">*</span> <span class="p">(</span>
-                        <span class="p">(</span><span class="mf">6.0</span> <span class="o">*</span> <span class="n">nobs</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">))</span>
-                        <span class="o">/</span> <span class="p">((</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">2.0</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">+</span> <span class="mf">1.0</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">+</span> <span class="mf">3.0</span><span class="p">))</span>
-                    <span class="p">)</span>
-                    <span class="o">**</span> <span class="mf">0.5</span>
-                <span class="p">)</span>
-                <span class="o">*</span> <span class="p">(((</span><span class="n">nobs</span><span class="o">**</span><span class="mf">2.0</span><span class="p">)</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">)</span> <span class="o">/</span> <span class="p">((</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">3.0</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">+</span> <span class="mf">5.0</span><span class="p">)))</span> <span class="o">**</span> <span class="mf">0.5</span>
-            <span class="p">)</span>
-        <span class="k">if</span> <span class="n">lower_bound</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="n">lower_bound</span> <span class="o">=</span> <span class="n">kurtosis</span><span class="p">(</span><span class="n">endog</span><span class="p">)</span> <span class="o">-</span> <span class="p">(</span>
-                <span class="mf">2.5</span>
-                <span class="o">*</span> <span class="p">(</span>
-                    <span class="mf">2.0</span>
-                    <span class="o">*</span> <span class="p">(</span>
-                        <span class="p">(</span><span class="mf">6.0</span> <span class="o">*</span> <span class="n">nobs</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">))</span>
-                        <span class="o">/</span> <span class="p">((</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">2.0</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">+</span> <span class="mf">1.0</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">+</span> <span class="mf">3.0</span><span class="p">))</span>
-                    <span class="p">)</span>
-                    <span class="o">**</span> <span class="mf">0.5</span>
-                <span class="p">)</span>
-                <span class="o">*</span> <span class="p">(((</span><span class="n">nobs</span><span class="o">**</span><span class="mf">2.0</span><span class="p">)</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">)</span> <span class="o">/</span> <span class="p">((</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">3.0</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">+</span> <span class="mf">5.0</span><span class="p">)))</span> <span class="o">**</span> <span class="mf">0.5</span>
-            <span class="p">)</span>
+        <span class="n">estimate</span> <span class="o">=</span> <span class="n">kurtosis</span><span class="p">(</span><span class="n">endog</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">r0</span> <span class="o">=</span> <span class="n">chi2</span><span class="o">.</span><span class="n">ppf</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">sig</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
-        <span class="n">llim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_ci_limits_kurt</span><span class="p">,</span> <span class="n">lower_bound</span><span class="p">,</span> <span class="n">kurtosis</span><span class="p">(</span><span class="n">endog</span><span class="p">))</span>
-        <span class="n">ulim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_ci_limits_kurt</span><span class="p">,</span> <span class="n">kurtosis</span><span class="p">(</span><span class="n">endog</span><span class="p">),</span> <span class="n">upper_bound</span><span class="p">)</span>
+        <span class="c1"># the bounds and the root finders share the ends of the brackets</span>
+        <span class="n">stat</span> <span class="o">=</span> <span class="n">functools</span><span class="o">.</span><span class="n">cache</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_ci_limits_kurt</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">upper_bound</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">upper_bound</span> <span class="o">=</span> <span class="n">estimate</span> <span class="o">+</span> <span class="p">(</span>
+                <span class="mf">2.5</span>
+                <span class="o">*</span> <span class="p">(</span>
+                    <span class="mf">2.0</span>
+                    <span class="o">*</span> <span class="p">(</span>
+                        <span class="p">(</span><span class="mf">6.0</span> <span class="o">*</span> <span class="n">nobs</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">))</span>
+                        <span class="o">/</span> <span class="p">((</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">2.0</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">+</span> <span class="mf">1.0</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">+</span> <span class="mf">3.0</span><span class="p">))</span>
+                    <span class="p">)</span>
+                    <span class="o">**</span> <span class="mf">0.5</span>
+                <span class="p">)</span>
+                <span class="o">*</span> <span class="p">(((</span><span class="n">nobs</span><span class="o">**</span><span class="mf">2.0</span><span class="p">)</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">)</span> <span class="o">/</span> <span class="p">((</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">3.0</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">+</span> <span class="mf">5.0</span><span class="p">)))</span> <span class="o">**</span> <span class="mf">0.5</span>
+            <span class="p">)</span>
+            <span class="n">upper_bound</span> <span class="o">=</span> <span class="n">_bracket_limit</span><span class="p">(</span><span class="n">stat</span><span class="p">,</span> <span class="n">estimate</span><span class="p">,</span> <span class="n">upper_bound</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">lower_bound</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">lower_bound</span> <span class="o">=</span> <span class="n">estimate</span> <span class="o">-</span> <span class="p">(</span>
+                <span class="mf">2.5</span>
+                <span class="o">*</span> <span class="p">(</span>
+                    <span class="mf">2.0</span>
+                    <span class="o">*</span> <span class="p">(</span>
+                        <span class="p">(</span><span class="mf">6.0</span> <span class="o">*</span> <span class="n">nobs</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">))</span>
+                        <span class="o">/</span> <span class="p">((</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">2.0</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">+</span> <span class="mf">1.0</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">+</span> <span class="mf">3.0</span><span class="p">))</span>
+                    <span class="p">)</span>
+                    <span class="o">**</span> <span class="mf">0.5</span>
+                <span class="p">)</span>
+                <span class="o">*</span> <span class="p">(((</span><span class="n">nobs</span><span class="o">**</span><span class="mf">2.0</span><span class="p">)</span> <span class="o">-</span> <span class="mf">1.0</span><span class="p">)</span> <span class="o">/</span> <span class="p">((</span><span class="n">nobs</span> <span class="o">-</span> <span class="mf">3.0</span><span class="p">)</span> <span class="o">*</span> <span class="p">(</span><span class="n">nobs</span> <span class="o">+</span> <span class="mf">5.0</span><span class="p">)))</span> <span class="o">**</span> <span class="mf">0.5</span>
+            <span class="p">)</span>
+            <span class="n">lower_bound</span> <span class="o">=</span> <span class="n">_bracket_limit</span><span class="p">(</span><span class="n">stat</span><span class="p">,</span> <span class="n">estimate</span><span class="p">,</span> <span class="n">lower_bound</span><span class="p">)</span>
+        <span class="n">llim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="n">stat</span><span class="p">,</span> <span class="n">lower_bound</span><span class="p">,</span> <span class="n">estimate</span><span class="p">)</span>
+        <span class="n">ulim</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">brentq</span><span class="p">(</span><span class="n">stat</span><span class="p">,</span> <span class="n">estimate</span><span class="p">,</span> <span class="n">upper_bound</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">llim</span><span class="p">,</span> <span class="n">ulim</span></div>
 </div>
 
