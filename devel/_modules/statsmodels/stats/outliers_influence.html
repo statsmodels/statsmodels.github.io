@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.stats.outliers_influence &#8212; statsmodels 0.16.0 (+8235)</title>
+    <title>statsmodels.stats.outliers_influence &#8212; statsmodels 0.16.0 (+8286)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8235)" />
+  <meta name="docsearch:version" content="0.16.0 (+8286)" />
     <meta name="docbuild:last-update" content="Dec 30, 2026"/>
   
     
@@ -2243,7 +2243,47 @@
 <span class="sd">    are used, although they should be supported by the code.</span>
 
 <span class="sd">    Some GLM specific measures like d_deviance are still missing.</span>
+
+<span class="sd">    With ``freq_weights``, an observation is deleted together with all its</span>
+<span class="sd">    replications.</span>
+
+<span class="sd">    ``d_params``, ``cooks_distance`` and the measures that are based on them</span>
+<span class="sd">    are NaN for an observation with a leverage of 1, for example one with its</span>
+<span class="sd">    own dummy variable. The model is not identified without it.</span>
+
+<span class="sd">    .. versionchanged:: 0.16.0</span>
+
+<span class="sd">       ``d_params``, ``cooks_distance`` and the measures that are based on them</span>
+<span class="sd">       use the scores of the observations. They were based on the Pearson</span>
+<span class="sd">       residuals, which gave wrong values with ``freq_weights``, with the</span>
+<span class="sd">       observed information of a non-canonical link, and without the weighted</span>
+<span class="sd">       `exog` that ``GLMResults.get_influence`` provides. ``d_params`` did not</span>
+<span class="sd">       include the penalty of ``GLMGam``. The sign of</span>
+<span class="sd">       ``d_params`` was wrong if the link function is decreasing, like the</span>
+<span class="sd">       default link of the Gamma family.</span>
 <span class="sd">    """</span>
+
+    <span class="nd">@cache_readonly</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_cov_information</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Inverse of the information matrix that the hat matrix is based on"""</span>
+        <span class="n">wexog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span>
+        <span class="k">if</span> <span class="n">wexog</span> <span class="ow">is</span> <span class="bp">self</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">exog</span><span class="p">:</span>
+            <span class="c1"># created without the weighted exog of get_influence</span>
+            <span class="n">weights</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">_hat_weights</span><span class="p">(</span><span class="kc">True</span><span class="p">,</span> <span class="n">warn</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+            <span class="n">wexog</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">weights</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="n">wexog</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">_inverse_information</span><span class="p">(</span><span class="n">wexog</span><span class="p">)</span>
+
+    <span class="nd">@cache_readonly</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_score_loo</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Score of each observation divided by ``1 - hat_matrix_diag``"""</span>
+        <span class="n">model</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">model</span>
+        <span class="c1"># not score_obs, which includes the penalty in GLMGam</span>
+        <span class="n">score_factor</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">score_factor</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">results</span><span class="o">.</span><span class="n">params</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">scale</span><span class="p">)</span>
+        <span class="c1"># With a leverage of 1, both the score and 1 - hii are only rounding</span>
+        <span class="c1"># error. The threshold is the same as in GEEInfluence.</span>
+        <span class="n">one_minus_hii</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">hat_matrix_diag</span>
+        <span class="n">one_minus_hii</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">one_minus_hii</span> <span class="o">&gt;</span> <span class="mf">1e-8</span><span class="p">,</span> <span class="n">one_minus_hii</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+        <span class="k">return</span> <span class="p">(</span><span class="n">score_factor</span> <span class="o">/</span> <span class="n">one_minus_hii</span><span class="p">)[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="n">model</span><span class="o">.</span><span class="n">exog</span>
 
 <div class="viewcode-block" id="GLMInfluence.hat_matrix_diag">
 <a class="viewcode-back" href="../../../generated/statsmodels.stats.outliers_influence.GLMInfluence.hat_matrix_diag.html#statsmodels.stats.outliers_influence.GLMInfluence.hat_matrix_diag">[docs]</a>
@@ -2270,12 +2310,10 @@
 <span class="sd">        Change in parameter estimates</span>
 
 <span class="sd">        This uses one-step approximation of the parameter change to deleting</span>
-<span class="sd">        one observation.</span>
+<span class="sd">        one observation, the score of the observation multiplied by the inverse</span>
+<span class="sd">        of the information matrix and divided by ``1 - hat_matrix_diag``.</span>
 <span class="sd">        """</span>
-
-        <span class="n">beta_i</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">pinv</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">)</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">resid_studentized</span>
-        <span class="n">beta_i</span> <span class="o">/=</span> <span class="n">np</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">hat_matrix_diag</span><span class="p">)</span>
-        <span class="k">return</span> <span class="n">beta_i</span><span class="o">.</span><span class="n">T</span></div>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_score_loo</span> <span class="o">@</span> <span class="bp">self</span><span class="o">.</span><span class="n">_cov_information</span></div>
 
 
     <span class="c1"># same computation as OLS</span>
@@ -2304,8 +2342,8 @@
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Cook's distance</span>
 
-<span class="sd">        Based on one step approximation using resid_studentized and</span>
-<span class="sd">        hat_matrix_diag for the computation.</span>
+<span class="sd">        Based on the one-step approximation ``d_params`` and the information</span>
+<span class="sd">        matrix that is used for the hat matrix.</span>
 
 <span class="sd">        Cook's distance divides by the number of explanatory variables.</span>
 
@@ -2313,10 +2351,8 @@
 <span class="sd">        It includes p-values based on the F-distribution which are only</span>
 <span class="sd">        approximate outside of linear Gaussian models.</span>
 <span class="sd">        """</span>
-        <span class="n">hii</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">hat_matrix_diag</span>
-        <span class="c1"># Eubank p.93, 94</span>
-        <span class="n">cooks_d2</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">resid_studentized</span><span class="o">**</span><span class="mi">2</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_vars</span>
-        <span class="n">cooks_d2</span> <span class="o">*=</span> <span class="n">hii</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">hii</span><span class="p">)</span>
+        <span class="c1"># d_params' X'WX d_params / k_vars, where X'WX d_params is _score_loo</span>
+        <span class="n">cooks_d2</span> <span class="o">=</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">d_params</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">_score_loo</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_vars</span>
 
         <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">stats</span>
 

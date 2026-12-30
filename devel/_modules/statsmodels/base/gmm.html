@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.base.gmm &#8212; statsmodels 0.16.0 (+8235)</title>
+    <title>statsmodels.base.gmm &#8212; statsmodels 0.16.0 (+8286)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8235)" />
+  <meta name="docsearch:version" content="0.16.0 (+8286)" />
     <meta name="docbuild:last-update" content="Dec 30, 2026"/>
   
     
@@ -751,6 +751,18 @@
 <span class="sd">    weights, also after one step (``maxiter=0``); see the</span>
 <span class="sd">    `has_optimal_weights` option of `fit` and `GMMResults.calc_cov_params`</span>
 <span class="sd">    for alternatives.</span>
+
+<span class="sd">    The covariance uses the numerical derivative of the moment conditions,</span>
+<span class="sd">    `gradient_momcond`. A subclass can override this method, for example with</span>
+<span class="sd">    the analytic derivative. This is recommended if a parameter needs a step</span>
+<span class="sd">    much smaller than 1e-4 and is not the coefficient of a column of `exog`.</span>
+
+<span class="sd">    .. versionchanged:: 0.16.0</span>
+
+<span class="sd">       The standard errors of models with nonlinear moment conditions are</span>
+<span class="sd">       corrected for regressors with large values, if the parameters are the</span>
+<span class="sd">       coefficients of the columns of `exog`. The step size of the numerical</span>
+<span class="sd">       derivative was too large, see `gradient_momcond`.</span>
 
 <span class="sd">    .. versionchanged:: 0.16.0</span>
 
@@ -1515,18 +1527,41 @@
         <span class="k">return</span> <span class="n">momcond</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span></div>
 
 
+    <span class="k">def</span><span class="w"> </span><span class="nf">_gradient_step</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Step sizes of the numerical derivative in `gradient_momcond`"""</span>
+        <span class="n">step</span> <span class="o">=</span> <span class="mf">1e-4</span>
+        <span class="n">exog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span>
+        <span class="n">params</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">params</span><span class="p">))</span>
+        <span class="k">if</span> <span class="n">exog</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">exog</span><span class="o">.</span><span class="n">ndim</span> <span class="o">!=</span> <span class="mi">2</span> <span class="ow">or</span> <span class="n">exog</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">!=</span> <span class="n">params</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]:</span>
+            <span class="k">return</span> <span class="n">step</span>
+        <span class="c1"># If the parameters are coefficients, a step of 1e-4 / exog_max changes</span>
+        <span class="c1"># the linear predictor by 1e-4 in any units of exog. The change needs</span>
+        <span class="c1"># to be larger if the linear predictor is large, so that it is not lost</span>
+        <span class="c1"># in rounding. This also applies to parameters that are not</span>
+        <span class="c1"># coefficients of exog. The step is never larger than 1e-4.</span>
+        <span class="n">exog_max</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">exog</span><span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+        <span class="n">linpred_max</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">params</span> <span class="o">*</span> <span class="n">exog_max</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">step</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">minimum</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">step</span> <span class="o">*</span> <span class="n">linpred_max</span><span class="p">)</span> <span class="o">/</span> <span class="n">exog_max</span><span class="p">)</span>
+
 <div class="viewcode-block" id="GMM.gradient_momcond">
 <a class="viewcode-back" href="../../../generated/statsmodels.base.gmm.GMM.gradient_momcond.html#statsmodels.base.gmm.GMM.gradient_momcond">[docs]</a>
-    <span class="k">def</span><span class="w"> </span><span class="nf">gradient_momcond</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">epsilon</span><span class="o">=</span><span class="mf">1e-4</span><span class="p">,</span> <span class="n">centered</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">gradient_momcond</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">,</span> <span class="n">epsilon</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">centered</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""gradient of moment conditions</span>
 
 <span class="sd">        Parameters</span>
 <span class="sd">        ----------</span>
 <span class="sd">        params : ndarray</span>
 <span class="sd">            parameter at which the moment conditions are evaluated</span>
-<span class="sd">        epsilon : float</span>
-<span class="sd">            stepsize for finite difference calculation</span>
-<span class="sd">        centered : bool</span>
+<span class="sd">        epsilon : float or ndarray, optional</span>
+<span class="sd">            stepsize for finite difference calculation, one for all parameters</span>
+<span class="sd">            or one for each parameter. The default is 1e-4. If `exog` has one</span>
+<span class="sd">            column for each parameter, then the default is smaller for the</span>
+<span class="sd">            parameters of columns with values larger than 1.</span>
+
+<span class="sd">            .. versionchanged:: 0.16.0</span>
+
+<span class="sd">               The default was 1e-4 for all parameters.</span>
+<span class="sd">        centered : bool, optional</span>
 <span class="sd">            This refers to the finite difference calculation. If `centered`</span>
 <span class="sd">            is true, then the centered finite difference calculation is</span>
 <span class="sd">            used. Otherwise the one-sided forward differences are used.</span>
@@ -1540,6 +1575,8 @@
 <span class="sd">        """</span>
 
         <span class="n">momcond</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">momcond_mean</span>
+        <span class="k">if</span> <span class="n">epsilon</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">epsilon</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_gradient_step</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
 
         <span class="c1"># TODO: approx_fprime has centered keyword</span>
         <span class="k">if</span> <span class="n">centered</span><span class="p">:</span>

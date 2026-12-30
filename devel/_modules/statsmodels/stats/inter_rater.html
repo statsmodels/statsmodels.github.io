@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.stats.inter_rater &#8212; statsmodels 0.16.0 (+8235)</title>
+    <title>statsmodels.stats.inter_rater &#8212; statsmodels 0.16.0 (+8286)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8235)" />
+  <meta name="docsearch:version" content="0.16.0 (+8286)" />
     <meta name="docbuild:last-update" content="Dec 30, 2026"/>
   
     
@@ -1561,6 +1561,13 @@
 <span class="sd">       Before, they depended on rounding errors, and NumPy emitted a</span>
 <span class="sd">       ``RuntimeWarning``.</span>
 
+<span class="sd">    .. versionchanged:: 0.16.0</span>
+
+<span class="sd">       ``kappa_max`` in the results is now the maximum of the weighted</span>
+<span class="sd">       kappa given the observed margins. It was computed with the</span>
+<span class="sd">       unweighted formula, so for weighted kappa it could be below the</span>
+<span class="sd">       kappa of the table itself.</span>
+
 <span class="sd">    Kappa depends on the prevalence of the categories, not only on the</span>
 <span class="sd">    accuracy of the raters. Chance agreement is computed from the margins of</span>
 <span class="sd">    the table. If one category is rare, both raters mostly assign the common</span>
@@ -1649,6 +1656,12 @@
         <span class="k">else</span><span class="p">:</span>
             <span class="n">kappa</span> <span class="o">=</span> <span class="p">(</span><span class="n">agree</span> <span class="o">/</span> <span class="n">nobs</span> <span class="o">-</span> <span class="n">agree_exp</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">agree_exp</span><span class="p">)</span>
 
+        <span class="k">if</span> <span class="n">one_category</span><span class="p">:</span>
+            <span class="n">kappa_max</span> <span class="o">=</span> <span class="n">one_category_value</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">kappa_max</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">minimum</span><span class="p">(</span><span class="n">freq_row</span><span class="p">,</span> <span class="n">freq_col</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">-</span> <span class="n">agree_exp</span><span class="p">)</span> <span class="o">/</span> \
+                        <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">agree_exp</span><span class="p">)</span>
+
         <span class="k">if</span> <span class="n">return_results</span> <span class="ow">and</span> <span class="n">one_category</span><span class="p">:</span>
             <span class="n">var_kappa</span> <span class="o">=</span> <span class="n">var_kappa0</span> <span class="o">=</span> <span class="n">one_category_value</span>
         <span class="k">elif</span> <span class="n">return_results</span><span class="p">:</span>
@@ -1721,6 +1734,37 @@
             <span class="n">kappa</span> <span class="o">=</span> <span class="n">one_category_value</span>
         <span class="k">else</span><span class="p">:</span>
             <span class="n">kappa</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">-</span> <span class="p">(</span><span class="n">weights</span> <span class="o">*</span> <span class="n">table</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">/</span> <span class="n">nobs</span> <span class="o">/</span> <span class="p">(</span><span class="n">weights</span> <span class="o">*</span> <span class="n">prob_exp</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">one_category</span><span class="p">:</span>
+            <span class="n">kappa_max</span> <span class="o">=</span> <span class="n">one_category_value</span>
+        <span class="k">elif</span> <span class="n">return_results</span><span class="p">:</span>
+            <span class="c1"># Weighted kappa is 1 - D / D_exp, where D is the weighted</span>
+            <span class="c1"># disagreement and D_exp its expectation under independence.</span>
+            <span class="c1"># D_exp is fixed by the margins, so kappa is largest when D is</span>
+            <span class="c1"># smallest over all tables with the observed margins. That</span>
+            <span class="c1"># minimum is a transportation problem with the disagreement</span>
+            <span class="c1"># weights as costs.</span>
+            <span class="kn">from</span><span class="w"> </span><span class="nn">scipy.optimize</span><span class="w"> </span><span class="kn">import</span> <span class="n">linprog</span>
+
+            <span class="n">ncat</span> <span class="o">=</span> <span class="n">table</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+            <span class="n">d_exp</span> <span class="o">=</span> <span class="p">(</span><span class="n">weights</span> <span class="o">*</span> <span class="n">prob_exp</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">d_exp</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="n">kappa_max</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">a_eq</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">2</span> <span class="o">*</span> <span class="n">ncat</span><span class="p">,</span> <span class="n">ncat</span> <span class="o">*</span> <span class="n">ncat</span><span class="p">))</span>
+                <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">ncat</span><span class="p">):</span>
+                    <span class="n">a_eq</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">i</span> <span class="o">*</span> <span class="n">ncat</span><span class="p">:(</span><span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">*</span> <span class="n">ncat</span><span class="p">]</span> <span class="o">=</span> <span class="mi">1</span>
+                    <span class="n">a_eq</span><span class="p">[</span><span class="n">ncat</span> <span class="o">+</span> <span class="n">i</span><span class="p">,</span> <span class="n">i</span><span class="p">::</span><span class="n">ncat</span><span class="p">]</span> <span class="o">=</span> <span class="mi">1</span>
+                <span class="n">res_lp</span> <span class="o">=</span> <span class="n">linprog</span><span class="p">(</span>
+                    <span class="n">weights</span><span class="o">.</span><span class="n">ravel</span><span class="p">(),</span>
+                    <span class="n">A_eq</span><span class="o">=</span><span class="n">a_eq</span><span class="p">,</span>
+                    <span class="n">b_eq</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">([</span><span class="n">freq_row</span><span class="p">,</span> <span class="n">freq_col</span><span class="p">]),</span>
+                    <span class="n">bounds</span><span class="o">=</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="kc">None</span><span class="p">),</span>
+                    <span class="n">method</span><span class="o">=</span><span class="s2">"highs"</span><span class="p">,</span>
+                <span class="p">)</span>
+                <span class="n">kappa_max</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">res_lp</span><span class="o">.</span><span class="n">fun</span> <span class="o">/</span> <span class="n">d_exp</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">kappa_max</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
+
         <span class="c1"># TODO: add var_kappa for weighted version</span>
         <span class="k">if</span> <span class="n">return_results</span> <span class="ow">and</span> <span class="n">one_category</span><span class="p">:</span>
             <span class="n">var_kappa</span> <span class="o">=</span> <span class="n">var_kappa0</span> <span class="o">=</span> <span class="n">one_category_value</span>
@@ -1743,12 +1787,6 @@
             <span class="n">var_kappa0</span> <span class="o">=</span> <span class="p">(</span><span class="n">freqse</span> <span class="o">*</span> <span class="p">(</span><span class="n">w</span> <span class="o">-</span> <span class="p">(</span><span class="n">w_col</span> <span class="o">+</span> <span class="n">w_row</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]))</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
             <span class="n">var_kappa0</span> <span class="o">-=</span> <span class="n">agree_wexp</span><span class="o">**</span><span class="mi">2</span>
             <span class="n">var_kappa0</span> <span class="o">*=</span> <span class="n">fac</span>
-
-    <span class="k">if</span> <span class="n">same_category</span><span class="p">:</span>
-        <span class="n">kappa_max</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span>
-    <span class="k">else</span><span class="p">:</span>
-        <span class="n">kappa_max</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">minimum</span><span class="p">(</span><span class="n">freq_row</span><span class="p">,</span> <span class="n">freq_col</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span> <span class="o">-</span> <span class="n">agree_exp</span><span class="p">)</span> <span class="o">/</span> \
-                    <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">agree_exp</span><span class="p">)</span>
 
     <span class="k">if</span> <span class="n">return_results</span><span class="p">:</span>
         <span class="n">res</span> <span class="o">=</span> <span class="n">KappaResults</span><span class="p">(</span>
@@ -1812,6 +1850,12 @@
 <span class="sd">    kappa_max : float</span>
 <span class="sd">        Maximum value that kappa can attain given the observed marginal</span>
 <span class="sd">        frequencies.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           For weighted kappa, this is now the maximum of the weighted</span>
+<span class="sd">           kappa given the margins. It was computed with the unweighted</span>
+<span class="sd">           formula and could be below ``kappa``.</span>
 <span class="sd">    weights : ndarray or None</span>
 <span class="sd">        The matrix of disagreement weights used to compute the weighted</span>
 <span class="sd">        kappa. ``None`` for the simple, unweighted kappa.</span>
