@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.emplike.descriptive &#8212; statsmodels 0.16.0 (+8291)</title>
+    <title>statsmodels.emplike.descriptive &#8212; statsmodels 0.16.0 (+8295)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8291)" />
+  <meta name="docsearch:version" content="0.16.0 (+8295)" />
     <meta name="docbuild:last-update" content="Dec 30, 2026"/>
   
     
@@ -586,6 +586,7 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy</span><span class="w"> </span><span class="kn">import</span> <span class="n">optimize</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">scipy.special</span><span class="w"> </span><span class="kn">import</span> <span class="n">logsumexp</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">scipy.stats</span><span class="w"> </span><span class="kn">import</span> <span class="n">chi2</span><span class="p">,</span> <span class="n">kurtosis</span><span class="p">,</span> <span class="n">norm</span><span class="p">,</span> <span class="n">skew</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.graphics</span><span class="w"> </span><span class="kn">import</span> <span class="n">utils</span>
@@ -1440,6 +1441,102 @@
         <span class="k">if</span> <span class="n">target</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isclose</span><span class="p">(</span><span class="n">val</span><span class="p">,</span> <span class="n">target</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">,</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-6</span><span class="p">):</span>
             <span class="k">return</span> <span class="kc">None</span>
     <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">endog</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span> <span class="o">+</span> <span class="n">std</span> <span class="o">*</span> <span class="n">mean</span><span class="p">,</span> <span class="n">std</span><span class="o">**</span><span class="mi">2</span> <span class="o">*</span> <span class="n">var</span><span class="p">])</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_moment_tilt_start</span><span class="p">(</span><span class="n">endog</span><span class="p">,</span> <span class="n">skew0</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">kurt0</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Mean and variance of exponentially tilted weights with given moments</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    endog : ndarray</span>
+<span class="sd">        The data, a 1-d array that is not constant.</span>
+<span class="sd">    skew0 : float, optional</span>
+<span class="sd">        The skewness.</span>
+<span class="sd">    kurt0 : float, optional</span>
+<span class="sd">        The excess kurtosis.  If both `skew0` and `kurt0` are given, the</span>
+<span class="sd">        weights have both.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    ndarray or None</span>
+<span class="sd">        The mean and the variance, or None if this construction finds no</span>
+<span class="sd">        such weights.</span>
+
+<span class="sd">    Notes</span>
+<span class="sd">    -----</span>
+<span class="sd">    The weights are proportional to the exponential of a polynomial of</span>
+<span class="sd">    degree 4 in the data, so that they are positive and can be large at both</span>
+<span class="sd">    ends and in the middle, like the weights ``1 / (nobs * (1 + p))``, with a</span>
+<span class="sd">    polynomial ``p`` of degree 4 in the data, that maximize the empirical</span>
+<span class="sd">    likelihood.  The empirical likelihood is maximized over the four</span>
+<span class="sd">    coefficients, subject to the moments, from equal weights and from</span>
+<span class="sd">    weights tilted by each Legendre polynomial of degree 1 to 4 in both</span>
+<span class="sd">    directions, and the weights with the largest one are used.</span>
+<span class="sd">    """</span>
+    <span class="n">low</span><span class="p">,</span> <span class="n">high</span> <span class="o">=</span> <span class="n">endog</span><span class="o">.</span><span class="n">min</span><span class="p">(),</span> <span class="n">endog</span><span class="o">.</span><span class="n">max</span><span class="p">()</span>
+    <span class="n">u</span> <span class="o">=</span> <span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">endog</span> <span class="o">-</span> <span class="n">low</span> <span class="o">-</span> <span class="n">high</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">high</span> <span class="o">-</span> <span class="n">low</span><span class="p">)</span>
+    <span class="n">basis</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">polynomial</span><span class="o">.</span><span class="n">legendre</span><span class="o">.</span><span class="n">legvander</span><span class="p">(</span><span class="n">u</span><span class="p">,</span> <span class="mi">4</span><span class="p">)[:,</span> <span class="mi">1</span><span class="p">:]</span>
+    <span class="n">given</span> <span class="o">=</span> <span class="p">[</span><span class="n">skew0</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">,</span> <span class="n">kurt0</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">]</span>
+    <span class="n">target</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">val</span> <span class="k">for</span> <span class="n">val</span> <span class="ow">in</span> <span class="p">(</span><span class="n">skew0</span><span class="p">,</span> <span class="n">kurt0</span><span class="p">)</span> <span class="k">if</span> <span class="n">val</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">weights</span><span class="p">(</span><span class="n">coef</span><span class="p">):</span>
+        <span class="n">tilt</span> <span class="o">=</span> <span class="n">basis</span> <span class="o">@</span> <span class="n">coef</span>
+        <span class="n">w</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">tilt</span> <span class="o">-</span> <span class="n">tilt</span><span class="o">.</span><span class="n">max</span><span class="p">())</span>
+        <span class="k">return</span> <span class="n">w</span> <span class="o">/</span> <span class="n">w</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">neg_loglike</span><span class="p">(</span><span class="n">coef</span><span class="p">):</span>
+        <span class="c1"># the mean of -log(nobs * w) and its gradient</span>
+        <span class="n">tilt</span> <span class="o">=</span> <span class="n">basis</span> <span class="o">@</span> <span class="n">coef</span>
+        <span class="n">value</span> <span class="o">=</span> <span class="n">logsumexp</span><span class="p">(</span><span class="n">tilt</span><span class="p">,</span> <span class="n">b</span><span class="o">=</span><span class="mi">1</span> <span class="o">/</span> <span class="n">tilt</span><span class="o">.</span><span class="n">size</span><span class="p">)</span> <span class="o">-</span> <span class="n">tilt</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span>
+        <span class="k">return</span> <span class="n">value</span><span class="p">,</span> <span class="n">weights</span><span class="p">(</span><span class="n">coef</span><span class="p">)</span> <span class="o">@</span> <span class="n">basis</span> <span class="o">-</span> <span class="n">basis</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">moments</span><span class="p">(</span><span class="n">coef</span><span class="p">):</span>
+        <span class="c1"># the differences of the moments from the target and their derivatives</span>
+        <span class="n">w</span> <span class="o">=</span> <span class="n">weights</span><span class="p">(</span><span class="n">coef</span><span class="p">)</span>
+        <span class="n">dev</span> <span class="o">=</span> <span class="n">u</span> <span class="o">-</span> <span class="n">w</span> <span class="o">@</span> <span class="n">u</span>
+        <span class="n">centered</span> <span class="o">=</span> <span class="n">basis</span> <span class="o">-</span> <span class="n">w</span> <span class="o">@</span> <span class="n">basis</span>
+        <span class="n">mean_deriv</span> <span class="o">=</span> <span class="p">(</span><span class="n">w</span> <span class="o">*</span> <span class="n">dev</span><span class="p">)</span> <span class="o">@</span> <span class="n">centered</span>
+        <span class="n">var</span><span class="p">,</span> <span class="n">third</span><span class="p">,</span> <span class="n">fourth</span> <span class="o">=</span> <span class="p">(</span><span class="n">w</span> <span class="o">@</span> <span class="n">dev</span><span class="o">**</span><span class="n">power</span> <span class="k">for</span> <span class="n">power</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
+        <span class="n">var_deriv</span> <span class="o">=</span> <span class="p">(</span><span class="n">w</span> <span class="o">*</span> <span class="n">dev</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span> <span class="o">@</span> <span class="n">centered</span>
+        <span class="n">third_deriv</span> <span class="o">=</span> <span class="p">(</span><span class="n">w</span> <span class="o">*</span> <span class="n">dev</span><span class="o">**</span><span class="mi">3</span><span class="p">)</span> <span class="o">@</span> <span class="n">centered</span> <span class="o">-</span> <span class="mi">3</span> <span class="o">*</span> <span class="n">var</span> <span class="o">*</span> <span class="n">mean_deriv</span>
+        <span class="n">fourth_deriv</span> <span class="o">=</span> <span class="p">(</span><span class="n">w</span> <span class="o">*</span> <span class="n">dev</span><span class="o">**</span><span class="mi">4</span><span class="p">)</span> <span class="o">@</span> <span class="n">centered</span> <span class="o">-</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">third</span> <span class="o">*</span> <span class="n">mean_deriv</span>
+        <span class="n">skew</span> <span class="o">=</span> <span class="n">third</span> <span class="o">/</span> <span class="n">var</span><span class="o">**</span><span class="mf">1.5</span>
+        <span class="n">kurt</span> <span class="o">=</span> <span class="n">fourth</span> <span class="o">/</span> <span class="n">var</span><span class="o">**</span><span class="mi">2</span>
+        <span class="n">value</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">skew</span><span class="p">,</span> <span class="n">kurt</span> <span class="o">-</span> <span class="mi">3</span><span class="p">])[</span><span class="n">given</span><span class="p">]</span> <span class="o">-</span> <span class="n">target</span>
+        <span class="n">deriv</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span>
+            <span class="p">[</span>
+                <span class="n">third_deriv</span> <span class="o">/</span> <span class="n">var</span><span class="o">**</span><span class="mf">1.5</span> <span class="o">-</span> <span class="mf">1.5</span> <span class="o">*</span> <span class="n">skew</span> <span class="o">*</span> <span class="n">var_deriv</span> <span class="o">/</span> <span class="n">var</span><span class="p">,</span>
+                <span class="n">fourth_deriv</span> <span class="o">/</span> <span class="n">var</span><span class="o">**</span><span class="mi">2</span> <span class="o">-</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">kurt</span> <span class="o">*</span> <span class="n">var_deriv</span> <span class="o">/</span> <span class="n">var</span><span class="p">,</span>
+            <span class="p">]</span>
+        <span class="p">)[</span><span class="n">given</span><span class="p">]</span>
+        <span class="k">return</span> <span class="n">value</span><span class="p">,</span> <span class="n">deriv</span>
+
+    <span class="n">best</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="k">for</span> <span class="n">start</span> <span class="ow">in</span> <span class="n">np</span><span class="o">.</span><span class="n">vstack</span><span class="p">([</span><span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">4</span><span class="p">),</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">4</span><span class="p">),</span> <span class="o">-</span><span class="mi">2</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">4</span><span class="p">)]):</span>
+        <span class="c1"># weights that are too concentrated have a variance of 0</span>
+        <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="nb">all</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+            <span class="n">res</span> <span class="o">=</span> <span class="n">optimize</span><span class="o">.</span><span class="n">minimize</span><span class="p">(</span>
+                <span class="n">neg_loglike</span><span class="p">,</span>
+                <span class="n">start</span><span class="p">,</span>
+                <span class="n">method</span><span class="o">=</span><span class="s2">"SLSQP"</span><span class="p">,</span>
+                <span class="n">jac</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+                <span class="n">constraints</span><span class="o">=</span><span class="p">{</span>
+                    <span class="s2">"type"</span><span class="p">:</span> <span class="s2">"eq"</span><span class="p">,</span>
+                    <span class="s2">"fun"</span><span class="p">:</span> <span class="k">lambda</span> <span class="n">coef</span><span class="p">:</span> <span class="n">moments</span><span class="p">(</span><span class="n">coef</span><span class="p">)[</span><span class="mi">0</span><span class="p">],</span>
+                    <span class="s2">"jac"</span><span class="p">:</span> <span class="k">lambda</span> <span class="n">coef</span><span class="p">:</span> <span class="n">moments</span><span class="p">(</span><span class="n">coef</span><span class="p">)[</span><span class="mi">1</span><span class="p">],</span>
+                <span class="p">},</span>
+            <span class="p">)</span>
+            <span class="n">diff</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">moments</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">x</span><span class="p">)[</span><span class="mi">0</span><span class="p">])</span>
+        <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">diff</span> <span class="o">&lt;=</span> <span class="mf">1e-6</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">target</span><span class="p">)))</span> <span class="ow">and</span> <span class="p">(</span>
+            <span class="n">best</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">res</span><span class="o">.</span><span class="n">fun</span> <span class="o">&lt;</span> <span class="n">best</span><span class="o">.</span><span class="n">fun</span>
+        <span class="p">):</span>
+            <span class="n">best</span> <span class="o">=</span> <span class="n">res</span>
+    <span class="k">if</span> <span class="n">best</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="n">w</span> <span class="o">=</span> <span class="n">weights</span><span class="p">(</span><span class="n">best</span><span class="o">.</span><span class="n">x</span><span class="p">)</span>
+    <span class="n">mean</span> <span class="o">=</span> <span class="n">w</span> <span class="o">@</span> <span class="n">endog</span>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">mean</span><span class="p">,</span> <span class="n">w</span> <span class="o">@</span> <span class="p">(</span><span class="n">endog</span> <span class="o">-</span> <span class="n">mean</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">])</span>
 
 
 <div class="viewcode-block" id="DescStat">
@@ -2616,10 +2713,12 @@
 <span class="sd">        ``(0, 0)``.  The variance stays positive, and the steps of the search</span>
 <span class="sd">        do not depend on the location and the scale of the data.</span>
 
-<span class="sd">        If no weights meet the hypothesis with the sample mean and variance,</span>
-<span class="sd">        the search also starts from the mean and the variance of weights</span>
-<span class="sd">        that do, if ``_moment_start`` finds them, and the smaller minimum at</span>
-<span class="sd">        which the Newton iteration converges is kept.</span>
+<span class="sd">        The surface has local minima, so that the search also starts from the</span>
+<span class="sd">        mean and the variance of exponentially tilted weights that meet the</span>
+<span class="sd">        hypothesis, if ``_moment_tilt_start`` finds them, and, if no weights</span>
+<span class="sd">        meet it with the sample mean and variance, from those of</span>
+<span class="sd">        ``_moment_start``.  The smallest minimum at which the Newton</span>
+<span class="sd">        iteration converges is kept.</span>
 <span class="sd">        """</span>
         <span class="n">mean</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="o">.</span><span class="n">mean</span><span class="p">()</span>
         <span class="n">var</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="o">.</span><span class="n">var</span><span class="p">()</span>
@@ -2640,13 +2739,16 @@
         <span class="n">objective</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">2</span><span class="p">))</span>
         <span class="n">start_converged</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_converged</span>
         <span class="n">res</span><span class="p">,</span> <span class="n">converged</span> <span class="o">=</span> <span class="n">search</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">2</span><span class="p">))</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="n">start_converged</span> <span class="ow">and</span> <span class="n">var</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
-            <span class="n">start</span> <span class="o">=</span> <span class="n">_moment_start</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">skew0</span><span class="p">,</span> <span class="n">kurt0</span><span class="p">)</span>
-            <span class="k">if</span> <span class="n">start</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-                <span class="n">start</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([(</span><span class="n">start</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="n">mean</span><span class="p">)</span> <span class="o">/</span> <span class="n">std</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">start</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">/</span> <span class="n">var</span><span class="p">)])</span>
-                <span class="n">other</span><span class="p">,</span> <span class="n">other_converged</span> <span class="o">=</span> <span class="n">search</span><span class="p">(</span><span class="n">start</span><span class="p">)</span>
-                <span class="k">if</span> <span class="p">(</span><span class="n">other_converged</span><span class="p">,</span> <span class="o">-</span><span class="n">other</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span> <span class="o">&gt;</span> <span class="p">(</span><span class="n">converged</span><span class="p">,</span> <span class="o">-</span><span class="n">res</span><span class="p">[</span><span class="mi">1</span><span class="p">]):</span>
-                    <span class="n">res</span> <span class="o">=</span> <span class="n">other</span>
+        <span class="k">if</span> <span class="n">var</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="n">starts</span> <span class="o">=</span> <span class="p">[</span><span class="n">_moment_tilt_start</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">skew0</span><span class="p">,</span> <span class="n">kurt0</span><span class="p">)]</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">start_converged</span><span class="p">:</span>
+                <span class="n">starts</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">_moment_start</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span> <span class="n">skew0</span><span class="p">,</span> <span class="n">kurt0</span><span class="p">))</span>
+            <span class="k">for</span> <span class="n">start</span> <span class="ow">in</span> <span class="n">starts</span><span class="p">:</span>
+                <span class="k">if</span> <span class="n">start</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="n">start</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([(</span><span class="n">start</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">-</span> <span class="n">mean</span><span class="p">)</span> <span class="o">/</span> <span class="n">std</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">start</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">/</span> <span class="n">var</span><span class="p">)])</span>
+                    <span class="n">other</span><span class="p">,</span> <span class="n">other_converged</span> <span class="o">=</span> <span class="n">search</span><span class="p">(</span><span class="n">start</span><span class="p">)</span>
+                    <span class="k">if</span> <span class="p">(</span><span class="n">other_converged</span><span class="p">,</span> <span class="o">-</span><span class="n">other</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span> <span class="o">&gt;</span> <span class="p">(</span><span class="n">converged</span><span class="p">,</span> <span class="o">-</span><span class="n">res</span><span class="p">[</span><span class="mi">1</span><span class="p">]):</span>
+                        <span class="n">res</span><span class="p">,</span> <span class="n">converged</span> <span class="o">=</span> <span class="n">other</span><span class="p">,</span> <span class="n">other_converged</span>
             <span class="n">objective</span><span class="p">(</span><span class="n">res</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
         <span class="k">return</span> <span class="n">res</span>
 
@@ -2716,13 +2818,17 @@
 
 <span class="sd">        Notes</span>
 <span class="sd">        -----</span>
-<span class="sd">        If no weights meet the hypothesis with the sample mean and variance,</span>
-<span class="sd">        the search over the mean and the variance also starts from those of</span>
-<span class="sd">        weights that do, and the smaller of the two minima is used.</span>
+<span class="sd">        The empirical likelihood ratio can have several local maxima in the</span>
+<span class="sd">        mean and the variance.  The search starts from the sample mean and</span>
+<span class="sd">        variance and from those of weights that meet the hypothesis and have</span>
+<span class="sd">        a large empirical likelihood, and the smallest minimum of the</span>
+<span class="sd">        statistic is used.  A smaller minimum can still be missed, mostly in</span>
+<span class="sd">        small samples.</span>
 
 <span class="sd">        .. versionchanged:: 0.16.0</span>
 
-<span class="sd">           Only the sample mean and variance were used as a start.</span>
+<span class="sd">           Only the sample mean and variance were used as a start, so that</span>
+<span class="sd">           the statistic could be too large.</span>
 <span class="sd">        """</span>
         <span class="n">result_object</span> <span class="o">=</span> <span class="n">bool_like</span><span class="p">(</span><span class="n">result_object</span><span class="p">,</span> <span class="s2">"result_object"</span><span class="p">,</span> <span class="n">optional</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">skew0</span> <span class="o">=</span> <span class="n">skew0</span>
@@ -2819,13 +2925,17 @@
 <span class="sd">           the iteration limit of the Newton iteration for the Lagrange</span>
 <span class="sd">           multiplier.</span>
 
-<span class="sd">        If no weights meet the hypothesis with the sample mean and variance,</span>
-<span class="sd">        the search over the mean and the variance also starts from those of</span>
-<span class="sd">        weights that do, and the smaller of the two minima is used.</span>
+<span class="sd">        The empirical likelihood ratio can have several local maxima in the</span>
+<span class="sd">        mean and the variance.  The search starts from the sample mean and</span>
+<span class="sd">        variance and from those of weights that meet the hypothesis and have</span>
+<span class="sd">        a large empirical likelihood, and the smallest minimum of the</span>
+<span class="sd">        statistic is used.  A smaller minimum can still be missed, mostly in</span>
+<span class="sd">        small samples.</span>
 
 <span class="sd">        .. versionchanged:: 0.16.0</span>
 
-<span class="sd">           Only the sample mean and variance were used as a start.</span>
+<span class="sd">           Only the sample mean and variance were used as a start, so that</span>
+<span class="sd">           the statistic could be too large.</span>
 <span class="sd">        """</span>
         <span class="n">result_object</span> <span class="o">=</span> <span class="n">bool_like</span><span class="p">(</span><span class="n">result_object</span><span class="p">,</span> <span class="s2">"result_object"</span><span class="p">,</span> <span class="n">optional</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">kurt0</span> <span class="o">=</span> <span class="n">kurt0</span>
@@ -2935,13 +3045,17 @@
 <span class="sd">           the iteration limit of the Newton iteration for the Lagrange</span>
 <span class="sd">           multiplier, or nan.</span>
 
-<span class="sd">        If no weights meet the hypothesis with the sample mean and variance,</span>
-<span class="sd">        the search over the mean and the variance also starts from those of</span>
-<span class="sd">        weights that do, and the smaller of the two minima is used.</span>
+<span class="sd">        The empirical likelihood ratio can have several local maxima in the</span>
+<span class="sd">        mean and the variance.  The search starts from the sample mean and</span>
+<span class="sd">        variance and from those of weights that meet the hypothesis and have</span>
+<span class="sd">        a large empirical likelihood, and the smallest minimum of the</span>
+<span class="sd">        statistic is used.  A smaller minimum can still be missed, mostly in</span>
+<span class="sd">        small samples.</span>
 
 <span class="sd">        .. versionchanged:: 0.16.0</span>
 
-<span class="sd">           Only the sample mean and variance were used as a start.</span>
+<span class="sd">           Only the sample mean and variance were used as a start, so that</span>
+<span class="sd">           the statistic could be too large.</span>
 
 <span class="sd">        For data with three distinct values, the weights that meet the</span>
 <span class="sd">        hypothesis are isolated points, at which the estimating equations</span>
