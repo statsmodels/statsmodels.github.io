@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.genmod.generalized_linear_model &#8212; statsmodels 0.16.0 (+8526)</title>
+    <title>statsmodels.genmod.generalized_linear_model &#8212; statsmodels 0.16.0 (+8681)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8526)" />
+  <meta name="docsearch:version" content="0.16.0 (+8681)" />
     <meta name="docbuild:last-update" content="Jan 01, 2027"/>
   
     
@@ -583,6 +583,7 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.compat.numpy</span><span class="w"> </span><span class="kn">import</span> <span class="n">np_matrix_rank</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">copy</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">decimal</span><span class="w"> </span><span class="kn">import</span> <span class="n">Decimal</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">inspect</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 
@@ -647,6 +648,22 @@
     <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">shape</span><span class="p">(</span><span class="n">value</span><span class="p">)[</span><span class="mi">1</span><span class="p">:]</span> <span class="o">==</span> <span class="p">(</span><span class="mi">1</span><span class="p">,):</span>
         <span class="k">return</span> <span class="n">array_like</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">ndim</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">value</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_check_distribution_exposure</span><span class="p">(</span><span class="n">exposure</span><span class="p">):</span>
+    <span class="c1"># predict accepts an exposure of 0 for now, but the distribution with a</span>
+    <span class="c1"># mean of 0 is nan for some families, so get_distribution keeps rejecting it</span>
+    <span class="k">if</span> <span class="n">exposure</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span>
+    <span class="n">exposure</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span>
+        <span class="n">_one_column_as_1d</span><span class="p">(</span><span class="n">exposure</span><span class="p">,</span> <span class="s2">"exposure"</span><span class="p">),</span>
+        <span class="s2">"exposure"</span><span class="p">,</span>
+        <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">floating</span><span class="p">,</span>
+        <span class="n">mindim</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">allow_complex</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">exposure</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"exposure must be positive, got non-positive values"</span><span class="p">)</span>
 
 
 <div class="viewcode-block" id="GLM">
@@ -2123,6 +2140,14 @@
 
 <span class="sd">        Exposure values must be strictly positive.</span>
 
+<span class="sd">        .. deprecated:: 0.16.0</span>
+
+<span class="sd">           An exposure of 0, whose predicted mean is 0, gives a</span>
+<span class="sd">           ``FutureWarning``, except with ``which="linear"``, which raises a</span>
+<span class="sd">           ``ValueError``. It will raise a ``ValueError`` after statsmodels</span>
+<span class="sd">           0.18 is released. ``get_distribution`` raises a ``ValueError`` for</span>
+<span class="sd">           an exposure of 0.</span>
+
 <span class="sd">        .. versionchanged:: 0.16.0</span>
 
 <span class="sd">           An ``offset`` or ``exposure`` with one column, such as</span>
@@ -2170,11 +2195,23 @@
                 <span class="n">mindim</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
                 <span class="n">allow_complex</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
             <span class="p">)</span>
-            <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">exposure</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">):</span>
+            <span class="n">zero</span> <span class="o">=</span> <span class="n">exposure</span> <span class="o">==</span> <span class="mi">0</span>
+            <span class="c1"># the linear predictor of a zero exposure is -inf</span>
+            <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">exposure</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span> <span class="ow">or</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">zero</span><span class="p">)</span> <span class="ow">and</span> <span class="n">which</span> <span class="o">==</span> <span class="s2">"linear"</span><span class="p">):</span>
                 <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
                     <span class="s2">"exposure must be positive, got non-positive values"</span>
                 <span class="p">)</span>
-            <span class="n">exposure</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">exposure</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">zero</span><span class="p">):</span>
+                <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+                    <span class="s2">"An exposure of 0 is deprecated and will raise a ValueError "</span>
+                    <span class="s2">"in statsmodels 0.18. The mean of these rows is 0. Pass a "</span>
+                    <span class="s2">"positive exposure, and use 0 for the predicted mean of the "</span>
+                    <span class="s2">"rows without exposure."</span><span class="p">,</span>
+                    <span class="ne">FutureWarning</span><span class="p">,</span>
+                    <span class="n">stacklevel</span><span class="o">=</span><span class="n">_stacklevel_outside_statsmodels</span><span class="p">(),</span>
+                <span class="p">)</span>
+            <span class="k">with</span> <span class="n">np</span><span class="o">.</span><span class="n">errstate</span><span class="p">(</span><span class="n">divide</span><span class="o">=</span><span class="s2">"ignore"</span><span class="p">):</span>
+                <span class="n">exposure</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="n">exposure</span><span class="p">)</span>
 
         <span class="n">which</span> <span class="o">=</span> <span class="n">string_like</span><span class="p">(</span>
             <span class="n">which</span><span class="p">,</span> <span class="s2">"which"</span><span class="p">,</span> <span class="n">options</span><span class="o">=</span><span class="p">(</span><span class="s2">"mean"</span><span class="p">,</span> <span class="s2">"linear"</span><span class="p">,</span> <span class="s2">"var_unscaled"</span><span class="p">),</span> <span class="n">lower</span><span class="o">=</span><span class="kc">False</span>
@@ -2253,6 +2290,7 @@
         <span class="p">):</span>
             <span class="n">scale</span> <span class="o">=</span> <span class="mf">1.0</span>
 
+        <span class="n">_check_distribution_exposure</span><span class="p">(</span><span class="n">exposure</span><span class="p">)</span>
         <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">exog</span><span class="p">,</span> <span class="n">exposure</span><span class="p">,</span> <span class="n">offset</span><span class="p">,</span> <span class="n">which</span><span class="o">=</span><span class="s2">"mean"</span><span class="p">)</span>
 
         <span class="n">kwds</span> <span class="o">=</span> <span class="p">{}</span>
@@ -2362,6 +2400,12 @@
 <span class="sd">               endog, `X2` uses Pearson's chi-square of the counts,</span>
 <span class="sd">               ``pearson_chi2``. Before, it left out the number of trials,</span>
 <span class="sd">               so that the scale and the standard errors were too small.</span>
+
+<span class="sd">            .. deprecated:: 0.16.0</span>
+
+<span class="sd">               A ``Decimal`` or bytes ``scale`` is converted to a float with a</span>
+<span class="sd">               ``FutureWarning``. It will raise a ``TypeError`` after</span>
+<span class="sd">               statsmodels 0.18 is released.</span>
 <span class="sd">        cov_type : str, optional</span>
 <span class="sd">            The type of parameter estimate covariance matrix to compute.</span>
 <span class="sd">            "HC1", "HC2" and "HC3" are not implemented for GLM and fall back</span>
@@ -2477,6 +2521,16 @@
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">scale</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
             <span class="n">scale</span> <span class="o">=</span> <span class="n">string_like</span><span class="p">(</span><span class="n">scale</span><span class="p">,</span> <span class="s2">"scale"</span><span class="p">,</span> <span class="n">options</span><span class="o">=</span><span class="p">(</span><span class="s2">"x2"</span><span class="p">,</span> <span class="s2">"dev"</span><span class="p">))</span>
         <span class="k">elif</span> <span class="n">scale</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">scale</span><span class="p">,</span> <span class="p">(</span><span class="n">Decimal</span><span class="p">,</span> <span class="nb">bytes</span><span class="p">)):</span>
+                <span class="n">number</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">scale</span><span class="p">)</span>
+                <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"Passing scale of type </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">scale</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2"> is deprecated "</span>
+                    <span class="s2">"and will raise a TypeError in statsmodels 0.18. It is "</span>
+                    <span class="s2">"converted to a float. Pass scale as a float instead."</span><span class="p">,</span>
+                    <span class="ne">FutureWarning</span><span class="p">,</span>
+                    <span class="n">stacklevel</span><span class="o">=</span><span class="n">_stacklevel_outside_statsmodels</span><span class="p">(),</span>
+                <span class="p">)</span>
+                <span class="n">scale</span> <span class="o">=</span> <span class="n">number</span>
             <span class="c1"># GH-6627</span>
             <span class="n">scale</span> <span class="o">=</span> <span class="n">float_like</span><span class="p">(</span><span class="n">scale</span><span class="p">,</span> <span class="s2">"scale"</span><span class="p">)</span>
             <span class="k">if</span> <span class="ow">not</span> <span class="n">scale</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
@@ -4423,6 +4477,7 @@
         <span class="k">else</span><span class="p">:</span>
             <span class="n">scale</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">scale</span>
 
+        <span class="n">_check_distribution_exposure</span><span class="p">(</span><span class="n">exposure</span><span class="p">)</span>
         <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span>
             <span class="n">exog</span><span class="p">,</span> <span class="n">transform</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">exposure</span><span class="o">=</span><span class="n">exposure</span><span class="p">,</span> <span class="n">offset</span><span class="o">=</span><span class="n">offset</span><span class="p">,</span> <span class="n">which</span><span class="o">=</span><span class="s2">"mean"</span>
         <span class="p">)</span>
@@ -4820,6 +4875,9 @@
 <span class="sd">        ``freq_weights`` are not used, so the table counts the rows of the</span>
 <span class="sd">        data.</span>
 <span class="sd">        """</span>
+        <span class="c1"># pred_table is new in 0.16, so that no old code passes a bool</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">threshold</span><span class="p">,</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">bool_</span><span class="p">)):</span>
+            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"threshold must be float_like, not a bool"</span><span class="p">)</span>
         <span class="n">threshold</span> <span class="o">=</span> <span class="n">float_like</span><span class="p">(</span><span class="n">threshold</span><span class="p">,</span> <span class="s2">"threshold"</span><span class="p">)</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">threshold</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"threshold must be in [0, 1], got </span><span class="si">{</span><span class="n">threshold</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>

@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.stats.oneway &#8212; statsmodels 0.16.0 (+8526)</title>
+    <title>statsmodels.stats.oneway &#8212; statsmodels 0.16.0 (+8681)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8526)" />
+  <meta name="docsearch:version" content="0.16.0 (+8681)" />
     <meta name="docbuild:last-update" content="Jan 01, 2027"/>
   
     
@@ -570,6 +570,7 @@
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span><span class="p">,</span> <span class="n">fields</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">ClassVar</span><span class="p">,</span> <span class="n">NamedTuple</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
@@ -585,17 +586,54 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._validation</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">array_like</span><span class="p">,</span>
     <span class="n">float_like</span><span class="p">,</span>
+    <span class="n">is_default_index</span><span class="p">,</span>
     <span class="n">match_by_labels</span><span class="p">,</span>
     <span class="n">string_like</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._validation.labels</span><span class="w"> </span><span class="kn">import</span> <span class="n">_match_elementwise</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._validation.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">_check_complex</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.rng_qrng</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_random_state</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.sm_exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">_stacklevel_outside_statsmodels</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_data_index</span><span class="p">(</span><span class="n">data</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""The index of data that are a Series or DataFrame, None otherwise"""</span>
     <span class="k">return</span> <span class="n">data</span><span class="o">.</span><span class="n">index</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="p">(</span><span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">))</span> <span class="k">else</span> <span class="kc">None</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_superset_groups</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">groups</span><span class="p">,</span> <span class="n">func</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    The groups of the labels of data, if groups has more labels than data</span>
+
+<span class="sd">    pandas selected the samples of anova_oneway and equivalence_oneway by label,</span>
+<span class="sd">    which gave the right samples if, for example, rows with a missing value had</span>
+<span class="sd">    been removed from data but not from groups. Deprecated, groups is returned</span>
+<span class="sd">    unchanged if the labels do not determine the sample of every observation.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span>
+        <span class="n">func</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"anova_oneway"</span><span class="p">,</span> <span class="s2">"equivalence_oneway"</span><span class="p">)</span>
+        <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">)</span>
+        <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">groups</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">)</span>
+        <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">groups</span><span class="p">)</span> <span class="o">&gt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
+        <span class="ow">and</span> <span class="ow">not</span> <span class="n">is_default_index</span><span class="p">(</span><span class="n">data</span><span class="o">.</span><span class="n">index</span><span class="p">)</span>
+        <span class="ow">and</span> <span class="n">data</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">is_unique</span>
+        <span class="ow">and</span> <span class="n">groups</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">is_unique</span>
+        <span class="ow">and</span> <span class="n">data</span><span class="o">.</span><span class="n">index</span><span class="o">.</span><span class="n">isin</span><span class="p">(</span><span class="n">groups</span><span class="o">.</span><span class="n">index</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span>
+        <span class="ow">and</span> <span class="n">data</span><span class="o">.</span><span class="n">notna</span><span class="p">()</span><span class="o">.</span><span class="n">all</span><span class="p">()</span>
+    <span class="p">):</span>
+        <span class="k">return</span> <span class="n">groups</span>
+    <span class="n">subset</span> <span class="o">=</span> <span class="n">groups</span><span class="o">.</span><span class="n">loc</span><span class="p">[</span><span class="n">data</span><span class="o">.</span><span class="n">index</span><span class="p">]</span>
+    <span class="c1"># a group without observations gave nan</span>
+    <span class="k">if</span> <span class="n">subset</span><span class="o">.</span><span class="n">isna</span><span class="p">()</span><span class="o">.</span><span class="n">any</span><span class="p">()</span> <span class="ow">or</span> <span class="n">subset</span><span class="o">.</span><span class="n">nunique</span><span class="p">()</span> <span class="o">!=</span> <span class="n">groups</span><span class="o">.</span><span class="n">nunique</span><span class="p">(</span><span class="n">dropna</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">groups</span>
+    <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+        <span class="sa">f</span><span class="s2">"groups with labels that data does not have is deprecated in </span><span class="si">{</span><span class="n">func</span><span class="si">}</span><span class="s2"> and "</span>
+        <span class="s2">"will raise a ValueError in statsmodels 0.18. The groups of the labels "</span>
+        <span class="s2">"of data are used. Pass groups.loc[data.index]."</span><span class="p">,</span>
+        <span class="ne">FutureWarning</span><span class="p">,</span>
+        <span class="n">stacklevel</span><span class="o">=</span><span class="n">_stacklevel_outside_statsmodels</span><span class="p">(),</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="n">subset</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_match_groups</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">groups</span><span class="p">,</span> <span class="n">func</span><span class="p">,</span> <span class="n">always</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
@@ -614,6 +652,8 @@
 <span class="sd">    next to labels. MultiComparison and pairwise_tukeyhsd pair by position</span>
 <span class="sd">    with a warning while the option is off.</span>
 <span class="sd">    """</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">data</span><span class="p">)</span> <span class="o">!=</span> <span class="nb">len</span><span class="p">(</span><span class="n">groups</span><span class="p">):</span>
+        <span class="n">groups</span> <span class="o">=</span> <span class="n">_superset_groups</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">groups</span><span class="p">,</span> <span class="n">func</span><span class="p">)</span>
     <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">data</span><span class="p">)</span> <span class="o">!=</span> <span class="nb">len</span><span class="p">(</span><span class="n">groups</span><span class="p">):</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
             <span class="sa">f</span><span class="s2">"data has </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">data</span><span class="p">)</span><span class="si">:</span><span class="s2">d</span><span class="si">}</span><span class="s2"> elements and groups has </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">groups</span><span class="p">)</span><span class="si">:</span><span class="s2">d</span><span class="si">}</span><span class="s2">"</span>
@@ -659,6 +699,12 @@
 <span class="sd">        Otherwise, statistics will be weighted corresponding to nobs.</span>
 <span class="sd">        Only relative sizes are relevant, any proportional change to nobs does</span>
 <span class="sd">        not change the effect size.</span>
+
+<span class="sd">        .. deprecated:: 0.16.0</span>
+
+<span class="sd">           With ``use_var="unequal"``, samples with ``nobs`` equal to 0 give a</span>
+<span class="sd">           ``FutureWarning``. They will raise a ``ValueError`` in statsmodels</span>
+<span class="sd">           0.18.</span>
 <span class="sd">    use_var : {"unequal", "equal", "bf"}, optional</span>
 <span class="sd">        If ``use_var`` is "unequal", then the variances can differ across</span>
 <span class="sd">        samples and the effect size for Welch anova will be computed.</span>
@@ -778,7 +824,24 @@
     <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">vars_</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">):</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"vars_ must be non-negative"</span><span class="p">)</span>
     <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">nobs</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">):</span>
-        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nobs must be positive"</span><span class="p">)</span>
+        <span class="c1"># an empty sample has the weight 0 in Welch's anova</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span>
+            <span class="n">use_var</span> <span class="o">==</span> <span class="s2">"unequal"</span>
+            <span class="ow">and</span> <span class="n">means</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="n">nobs</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">1</span>
+            <span class="ow">and</span> <span class="n">vars_</span><span class="o">.</span><span class="n">ndim</span> <span class="o">&lt;=</span> <span class="mi">1</span>
+            <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">nobs</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">)</span>
+            <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">nobs</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
+            <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">means</span><span class="p">))</span>
+            <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">vars_</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
+        <span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nobs must be positive"</span><span class="p">)</span>
+        <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+            <span class="s2">"A sample with nobs=0 is deprecated and will raise a ValueError in "</span>
+            <span class="s2">"statsmodels 0.18. It has no weight in the effect size. Remove the "</span>
+            <span class="s2">"empty samples."</span><span class="p">,</span>
+            <span class="ne">FutureWarning</span><span class="p">,</span>
+            <span class="n">stacklevel</span><span class="o">=</span><span class="n">_stacklevel_outside_statsmodels</span><span class="p">(),</span>
+        <span class="p">)</span>
 
     <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">size</span><span class="p">(</span><span class="n">nobs</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
         <span class="n">nobs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">n_groups</span><span class="p">)</span> <span class="o">*</span> <span class="n">nobs</span>
@@ -1150,6 +1213,12 @@
 <span class="sd">           F-statistics were the lower limit of the first and the upper</span>
 <span class="sd">           limit of the second, and other lengths raised. A 2-d array with</span>
 <span class="sd">           more than one column raises ValueError.</span>
+
+<span class="sd">        .. deprecated:: 0.16.0</span>
+
+<span class="sd">           An array with more than two dimensions and a last dimension of one</span>
+<span class="sd">           gives a ``FutureWarning``. It will raise a ``ValueError`` in</span>
+<span class="sd">           statsmodels 0.18.</span>
 <span class="sd">    df : tuple</span>
 <span class="sd">        degrees of freedom ``df = (df1, df2)`` where</span>
 
@@ -1158,6 +1227,13 @@
 
 <span class="sd">    alpha : float, optional</span>
 <span class="sd">        Significance level for the confidence interval.</span>
+
+<span class="sd">        .. deprecated:: 0.16.0</span>
+
+<span class="sd">           A 1-d array of levels with a float `f_stat`, which returns the</span>
+<span class="sd">           limits in an array of shape (2, number of levels), and 1, for which</span>
+<span class="sd">           both limits are the same, give a ``FutureWarning``. They will raise a</span>
+<span class="sd">           ``TypeError`` and a ``ValueError`` in statsmodels 0.18.</span>
 <span class="sd">    alternative : {"two-sided"}, optional</span>
 <span class="sd">        Other alternatives have not been implemented.</span>
 
@@ -1184,7 +1260,7 @@
 <span class="sd">       Contrast Analysis.” Psychological Methods 9 (2): 164-82.</span>
 <span class="sd">       https://doi.org/10.1037/1082-989X.9.2.164.</span>
 <span class="sd">    """</span>
-    <span class="n">f_stat</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="n">f_stat</span><span class="p">,</span> <span class="s2">"f_stat"</span><span class="p">,</span> <span class="n">mindim</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">maxdim</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+    <span class="n">f_stat</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="n">f_stat</span><span class="p">,</span> <span class="s2">"f_stat"</span><span class="p">,</span> <span class="n">mindim</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
     <span class="n">df</span> <span class="o">=</span> <span class="n">_check_complex</span><span class="p">(</span><span class="n">df</span><span class="p">,</span> <span class="s2">"df"</span><span class="p">)</span>
     <span class="n">alpha</span> <span class="o">=</span> <span class="n">_check_complex</span><span class="p">(</span><span class="n">alpha</span><span class="p">,</span> <span class="s2">"alpha"</span><span class="p">)</span>
 
@@ -1197,18 +1273,59 @@
         <span class="n">deprecated</span><span class="o">=</span><span class="p">{</span><span class="s2">"2s"</span><span class="p">:</span> <span class="s2">"two-sided"</span><span class="p">,</span> <span class="s2">"ts"</span><span class="p">:</span> <span class="s2">"two-sided"</span><span class="p">},</span>
         <span class="n">removed_after</span><span class="o">=</span><span class="s2">"0.17"</span><span class="p">,</span>
     <span class="p">)</span>
-    <span class="n">alpha</span> <span class="o">=</span> <span class="n">float_like</span><span class="p">(</span><span class="n">alpha</span><span class="p">,</span> <span class="s2">"alpha"</span><span class="p">)</span>
-    <span class="k">if</span> <span class="ow">not</span> <span class="mi">0</span> <span class="o">&lt;</span> <span class="n">alpha</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+    <span class="c1"># the levels of a 1-d alpha are the columns of the interval of one F-statistic</span>
+    <span class="n">alpha_array</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="nb">isinstance</span><span class="p">(</span><span class="n">alpha</span><span class="p">,</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">pd</span><span class="o">.</span><span class="n">Series</span><span class="p">))</span>
+        <span class="ow">and</span> <span class="n">alpha</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">1</span>
+        <span class="ow">and</span> <span class="n">alpha</span><span class="o">.</span><span class="n">size</span> <span class="o">&gt;</span> <span class="mi">1</span>
+        <span class="ow">and</span> <span class="n">alpha</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="s2">"f"</span>
+        <span class="ow">and</span> <span class="n">f_stat</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">df1</span><span class="p">)</span> <span class="o">==</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">df2</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span>
+    <span class="p">)</span>
+    <span class="k">if</span> <span class="n">alpha_array</span><span class="p">:</span>
+        <span class="c1"># ncfdtrinc is inaccurate or nan for levels in lower precision</span>
+        <span class="n">alpha</span> <span class="o">=</span> <span class="n">array_like</span><span class="p">(</span><span class="n">alpha</span><span class="p">,</span> <span class="s2">"alpha"</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">alpha</span> <span class="o">=</span> <span class="n">float_like</span><span class="p">(</span><span class="n">alpha</span><span class="p">,</span> <span class="s2">"alpha"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">((</span><span class="n">alpha</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">alpha</span> <span class="o">&lt;=</span> <span class="mi">1</span><span class="p">)):</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"alpha must be in the range (0, 1), got </span><span class="si">{</span><span class="n">alpha</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="c1"># a last dimension of one broadcasts with the two limits, an array df would be</span>
+    <span class="c1"># paired with them</span>
+    <span class="k">if</span> <span class="n">f_stat</span><span class="o">.</span><span class="n">ndim</span> <span class="o">&gt;</span> <span class="mi">2</span> <span class="ow">and</span> <span class="p">(</span><span class="n">f_stat</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">!=</span> <span class="mi">1</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">df1</span><span class="p">)</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">df2</span><span class="p">)):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"f_stat must have ndim &lt;= 2"</span><span class="p">)</span>
     <span class="k">if</span> <span class="n">f_stat</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">2</span> <span class="ow">and</span> <span class="n">f_stat</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
             <span class="s2">"f_stat must be a float, a 1-d array or a 2-d array with one "</span>
             <span class="sa">f</span><span class="s2">"column, got shape </span><span class="si">{</span><span class="n">f_stat</span><span class="o">.</span><span class="n">shape</span><span class="si">}</span><span class="s2">"</span>
         <span class="p">)</span>
+    <span class="k">if</span> <span class="n">alpha_array</span><span class="p">:</span>
+        <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+            <span class="s2">"An array alpha is deprecated and will raise a TypeError in statsmodels "</span>
+            <span class="s2">"0.18. The interval has one column for each level. Pass a float and "</span>
+            <span class="s2">"call once for each level."</span><span class="p">,</span>
+            <span class="ne">FutureWarning</span><span class="p">,</span>
+            <span class="n">stacklevel</span><span class="o">=</span><span class="n">_stacklevel_outside_statsmodels</span><span class="p">(),</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">alpha</span> <span class="o">==</span> <span class="mi">1</span><span class="p">):</span>
+        <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+            <span class="s2">"alpha=1 is deprecated and will raise a ValueError in statsmodels 0.18. "</span>
+            <span class="s2">"Both limits are the median estimate of the noncentrality. Pass alpha "</span>
+            <span class="s2">"in (0, 1)."</span><span class="p">,</span>
+            <span class="ne">FutureWarning</span><span class="p">,</span>
+            <span class="n">stacklevel</span><span class="o">=</span><span class="n">_stacklevel_outside_statsmodels</span><span class="p">(),</span>
+        <span class="p">)</span>
     <span class="n">alpha1s</span> <span class="o">=</span> <span class="n">alpha</span> <span class="o">/</span> <span class="mi">2</span>
     <span class="c1"># the F-statistics in the rows and the two confidence levels in the</span>
     <span class="c1"># columns, a float f_stat gives a 1-d interval</span>
-    <span class="n">f_stat</span> <span class="o">=</span> <span class="n">f_stat</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">f_stat</span><span class="o">.</span><span class="n">shape</span><span class="p">[:</span><span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="p">(</span><span class="mi">1</span><span class="p">,))</span>
+    <span class="k">if</span> <span class="n">f_stat</span><span class="o">.</span><span class="n">ndim</span> <span class="o">&lt;=</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="n">f_stat</span> <span class="o">=</span> <span class="n">f_stat</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">f_stat</span><span class="o">.</span><span class="n">shape</span><span class="p">[:</span><span class="mi">1</span><span class="p">]</span> <span class="o">+</span> <span class="p">(</span><span class="mi">1</span><span class="p">,))</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+            <span class="s2">"f_stat with more than two dimensions is deprecated and will raise a "</span>
+            <span class="s2">"ValueError in statsmodels 0.18. The limits are computed elementwise. "</span>
+            <span class="s2">"Pass a 1-d array."</span><span class="p">,</span>
+            <span class="ne">FutureWarning</span><span class="p">,</span>
+            <span class="n">stacklevel</span><span class="o">=</span><span class="n">_stacklevel_outside_statsmodels</span><span class="p">(),</span>
+        <span class="p">)</span>
     <span class="n">ci</span> <span class="o">=</span> <span class="n">ncfdtrinc</span><span class="p">(</span><span class="n">df1</span><span class="p">,</span> <span class="n">df2</span><span class="p">,</span> <span class="p">[</span><span class="mi">1</span> <span class="o">-</span> <span class="n">alpha1s</span><span class="p">,</span> <span class="n">alpha1s</span><span class="p">],</span> <span class="n">f_stat</span><span class="p">)</span>
 
     <span class="k">return</span> <span class="n">ci</span></div>
@@ -1297,6 +1414,13 @@
 <span class="sd">        Total number of observations. If None, then it is set to</span>
 <span class="sd">        ``df1 + df2 + 1``.</span>
 
+<span class="sd">        .. deprecated:: 0.16.0</span>
+
+<span class="sd">           A column of counts, one for each row of the intervals, gives a</span>
+<span class="sd">           ``FutureWarning``. It will raise a ``TypeError`` in statsmodels 0.18.</span>
+<span class="sd">           The default ``nobs`` of a column of ``df2`` is such a column and does</span>
+<span class="sd">           not warn.</span>
+
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
 <span class="sd">    ConfintEffectSizeResult</span>
@@ -1335,11 +1459,34 @@
     <span class="n">nobs</span> <span class="o">=</span> <span class="n">_check_complex</span><span class="p">(</span><span class="n">nobs</span><span class="p">,</span> <span class="s2">"nobs"</span><span class="p">)</span>
 
     <span class="n">df1</span><span class="p">,</span> <span class="n">df2</span> <span class="o">=</span> <span class="n">df</span>
-    <span class="k">if</span> <span class="n">nobs</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="n">default_nobs</span> <span class="o">=</span> <span class="n">nobs</span> <span class="ow">is</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="n">default_nobs</span><span class="p">:</span>
         <span class="n">nobs</span> <span class="o">=</span> <span class="n">df1</span> <span class="o">+</span> <span class="n">df2</span> <span class="o">+</span> <span class="mi">1</span>
-    <span class="n">nobs</span> <span class="o">=</span> <span class="n">float_like</span><span class="p">(</span><span class="n">nobs</span><span class="p">,</span> <span class="s2">"nobs"</span><span class="p">)</span>
-    <span class="k">if</span> <span class="ow">not</span> <span class="n">nobs</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
-        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nobs must be positive"</span><span class="p">)</span>
+    <span class="c1"># a column has one nobs for each row of the (k, 2) limits. A 1-d array would</span>
+    <span class="c1"># be paired with the two limits.</span>
+    <span class="k">if</span> <span class="p">(</span>
+        <span class="nb">isinstance</span><span class="p">(</span><span class="n">nobs</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">)</span>
+        <span class="ow">and</span> <span class="n">nobs</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">2</span>
+        <span class="ow">and</span> <span class="n">nobs</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="mi">1</span>
+        <span class="ow">and</span> <span class="n">nobs</span><span class="o">.</span><span class="n">size</span> <span class="o">&gt;</span> <span class="mi">1</span>
+        <span class="ow">and</span> <span class="n">nobs</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="ow">in</span> <span class="s2">"iuf"</span>
+        <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">nobs</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
+        <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">alpha</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span>
+        <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">f_stat</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mi">2</span>
+        <span class="ow">and</span> <span class="nb">all</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">ndim</span><span class="p">(</span><span class="n">d</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">shape</span><span class="p">(</span><span class="n">d</span><span class="p">)[</span><span class="mi">1</span><span class="p">:]</span> <span class="o">==</span> <span class="p">(</span><span class="mi">1</span><span class="p">,)</span> <span class="k">for</span> <span class="n">d</span> <span class="ow">in</span> <span class="p">(</span><span class="n">df1</span><span class="p">,</span> <span class="n">df2</span><span class="p">))</span>
+    <span class="p">):</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">default_nobs</span><span class="p">:</span>
+            <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+                <span class="s2">"An array nobs is deprecated and will raise a TypeError in "</span>
+                <span class="s2">"statsmodels 0.18. Each row of the intervals uses its own nobs. "</span>
+                <span class="s2">"Pass a float and call once for each row."</span><span class="p">,</span>
+                <span class="ne">FutureWarning</span><span class="p">,</span>
+                <span class="n">stacklevel</span><span class="o">=</span><span class="n">_stacklevel_outside_statsmodels</span><span class="p">(),</span>
+            <span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">nobs</span> <span class="o">=</span> <span class="n">float_like</span><span class="p">(</span><span class="n">nobs</span><span class="p">,</span> <span class="s2">"nobs"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">nobs</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"nobs must be positive"</span><span class="p">)</span>
     <span class="n">ci_nc</span> <span class="o">=</span> <span class="n">confint_noncentrality</span><span class="p">(</span><span class="n">f_stat</span><span class="p">,</span> <span class="n">df</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="n">alpha</span><span class="p">)</span>
 
     <span class="n">ci_f2</span> <span class="o">=</span> <span class="n">ci_nc</span> <span class="o">/</span> <span class="n">nobs</span>
@@ -1612,6 +1759,13 @@
 <span class="sd">           by position (see :ref:`labelled_inputs`). pandas raised an</span>
 <span class="sd">           ``IndexingError`` for other labels and for a default index next to</span>
 <span class="sd">           labels.</span>
+
+<span class="sd">        .. deprecated:: 0.16.0</span>
+
+<span class="sd">           A Series ``groups`` with more labels than a Series ``data``, for</span>
+<span class="sd">           example ``df["g"]`` for ``df["y"].dropna()``, gives a</span>
+<span class="sd">           ``FutureWarning``. It will raise a ``ValueError`` in statsmodels</span>
+<span class="sd">           0.18, pass ``groups.loc[data.index]``.</span>
 <span class="sd">    use_var : {"unequal", "equal", "bf"}, optional</span>
 <span class="sd">        `use_var` specified how to treat heteroscedasticity, unequal variance,</span>
 <span class="sd">        across samples. Three approaches are available</span>
@@ -2101,6 +2255,12 @@
 <span class="sd">    equiv_margin : float or array_like</span>
 <span class="sd">        Equivalence margin in terms of effect size. Effect size can be chosen</span>
 <span class="sd">        with `margin_type`. default is squared Cohen's f.</span>
+
+<span class="sd">        .. deprecated:: 0.16.0</span>
+
+<span class="sd">           With ``margin_type="wellek"`` a negative margin, which is squared,</span>
+<span class="sd">           gives a ``FutureWarning``. It will raise a ``ValueError`` in</span>
+<span class="sd">           statsmodels 0.18.</span>
 <span class="sd">    df : tuple</span>
 <span class="sd">        degrees of freedom ``df = (df1, df2)`` where</span>
 
@@ -2163,6 +2323,18 @@
     <span class="p">)</span>
     <span class="n">df</span> <span class="o">=</span> <span class="n">_check_complex</span><span class="p">(</span><span class="n">df</span><span class="p">,</span> <span class="s2">"df"</span><span class="p">)</span>
     <span class="n">alpha</span> <span class="o">=</span> <span class="n">_check_complex</span><span class="p">(</span><span class="n">alpha</span><span class="p">,</span> <span class="s2">"alpha"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="p">(</span>
+        <span class="n">margin_type</span> <span class="o">==</span> <span class="s2">"wellek"</span>
+        <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">equiv_margin</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span>
+        <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">equiv_margin</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span>
+    <span class="p">):</span>
+        <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
+            <span class="s2">"A negative equiv_margin is deprecated and will raise a ValueError in "</span>
+            <span class="s2">"statsmodels 0.18. Its absolute value is used. Pass a positive margin."</span><span class="p">,</span>
+            <span class="ne">FutureWarning</span><span class="p">,</span>
+            <span class="n">stacklevel</span><span class="o">=</span><span class="n">_stacklevel_outside_statsmodels</span><span class="p">(),</span>
+        <span class="p">)</span>
+        <span class="n">equiv_margin</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">equiv_margin</span><span class="p">)</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">greater</span><span class="p">(</span><span class="n">equiv_margin</span><span class="p">,</span> <span class="mi">0</span><span class="p">)):</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
             <span class="sa">f</span><span class="s2">"equiv_margin must be positive, got </span><span class="si">{</span><span class="n">equiv_margin</span><span class="si">}</span><span class="s2">"</span>
@@ -2259,6 +2431,13 @@
 <span class="sd">           by position (see :ref:`labelled_inputs`). pandas raised an</span>
 <span class="sd">           ``IndexingError`` for other labels and for a default index next to</span>
 <span class="sd">           labels.</span>
+
+<span class="sd">        .. deprecated:: 0.16.0</span>
+
+<span class="sd">           A Series ``groups`` with more labels than a Series ``data``, for</span>
+<span class="sd">           example ``df["g"]`` for ``df["y"].dropna()``, gives a</span>
+<span class="sd">           ``FutureWarning``. It will raise a ``ValueError`` in statsmodels</span>
+<span class="sd">           0.18, pass ``groups.loc[data.index]``.</span>
 <span class="sd">    use_var : {"unequal", "equal", "bf"}, optional</span>
 <span class="sd">        `use_var` specified how to treat heteroscedasticity, unequal variance,</span>
 <span class="sd">        across samples. Three approaches are available</span>
