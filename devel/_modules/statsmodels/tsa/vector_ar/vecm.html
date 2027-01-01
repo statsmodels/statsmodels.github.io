@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tsa.vector_ar.vecm &#8212; statsmodels 0.16.0 (+8736)</title>
+    <title>statsmodels.tsa.vector_ar.vecm &#8212; statsmodels 0.16.0 (+8769)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8736)" />
+  <meta name="docsearch:version" content="0.16.0 (+8769)" />
     <meta name="docbuild:last-update" content="Jan 01, 2027"/>
   
     
@@ -578,6 +578,7 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._lstsq</span><span class="w"> </span><span class="kn">import</span> <span class="n">default_rcond</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">array_like</span><span class="p">,</span> <span class="n">int_like</span><span class="p">,</span> <span class="n">is_int_like</span><span class="p">,</span> <span class="n">string_like</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools._validation.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">_to_float</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.rng_qrng</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_random_state</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tools.sm_exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">HypothesisTestWarning</span><span class="p">,</span>
     <span class="n">MissingDataError</span><span class="p">,</span>
@@ -597,11 +598,13 @@
     <span class="n">_causing_bool_to_int</span><span class="p">,</span>
     <span class="n">get_index</span><span class="p">,</span>
     <span class="n">seasonal_dummies</span><span class="p">,</span>
+    <span class="n">varsim</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">statsmodels.tsa.vector_ar.var_model</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">VAR</span><span class="p">,</span>
     <span class="n">LagOrderResults</span><span class="p">,</span>
     <span class="n">_compute_acov</span><span class="p">,</span>
+    <span class="n">_mc_error_band</span><span class="p">,</span>
     <span class="n">forecast</span><span class="p">,</span>
     <span class="n">forecast_interval</span><span class="p">,</span>
     <span class="n">ma_rep</span><span class="p">,</span>
@@ -3448,8 +3451,156 @@
 <span class="sd">        :class:`statsmodels.tsa.vector_ar.irf.IRAnalysis`</span>
 <span class="sd">            The impulse responses, with `irfs` from :meth:`ma_rep` and</span>
 <span class="sd">            `orth_irfs` from :meth:`orth_ma_rep`.</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           The simulated error bands and ``plot_cum_effects`` are available.</span>
+<span class="sd">           They raised an AttributeError. See :meth:`irf_resim` for the</span>
+<span class="sd">           simulation.</span>
 <span class="sd">        """</span>
         <span class="k">return</span> <span class="n">irf</span><span class="o">.</span><span class="n">IRAnalysis</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">periods</span><span class="o">=</span><span class="n">periods</span><span class="p">,</span> <span class="n">vecm</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="VECMResults.irf_errband_mc">
+<a class="viewcode-back" href="../../../../generated/statsmodels.tsa.vector_ar.vecm.VECMResults.irf_errband_mc.html#statsmodels.tsa.vector_ar.vecm.VECMResults.irf_errband_mc">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">irf_errband_mc</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">orth</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+        <span class="n">repl</span><span class="o">=</span><span class="mi">1000</span><span class="p">,</span>
+        <span class="n">steps</span><span class="o">=</span><span class="mi">10</span><span class="p">,</span>
+        <span class="n">signif</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span>
+        <span class="n">rng</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">burn</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span>
+        <span class="n">cum</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+    <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Compute Monte Carlo error bands of the impulse responses.</span>
+
+<span class="sd">        .. versionadded:: 0.16.0</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        orth : bool, optional</span>
+<span class="sd">            Compute the bands of the orthogonalized responses. The default is</span>
+<span class="sd">            False.</span>
+<span class="sd">        repl : int, optional</span>
+<span class="sd">            Number of Monte Carlo replications. The default is 1000.</span>
+<span class="sd">        steps : int, optional</span>
+<span class="sd">            Number of periods after the impulse. The default is 10.</span>
+<span class="sd">        signif : float, optional</span>
+<span class="sd">            Significance level of the bands, between 0 and 1. The default is</span>
+<span class="sd">            0.05, giving 95% bands.</span>
+<span class="sd">        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional</span>
+<span class="sd">            Source of random numbers used for the Monte Carlo</span>
+<span class="sd">            replications. If `rng` is None, a new ``Generator`` is</span>
+<span class="sd">            created using fresh entropy from the operating system. If</span>
+<span class="sd">            `rng` is an int, a new ``RandomState`` instance is created,</span>
+<span class="sd">            seeded with `rng`; this integer-seeding behavior is</span>
+<span class="sd">            deprecated and will change to creating a ``Generator`` in a</span>
+<span class="sd">            future release. If `rng` is already a ``Generator`` or</span>
+<span class="sd">            ``RandomState`` instance, that instance is used.</span>
+<span class="sd">        burn : int, optional</span>
+<span class="sd">            Not used. The simulated samples start from the first `k_ar`</span>
+<span class="sd">            observations, so there are no initial observations to discard.</span>
+<span class="sd">        cum : bool, optional</span>
+<span class="sd">            Simulate the cumulative responses. The default is False.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        ErrorBand</span>
+<span class="sd">            A result object with fields ``lower`` and ``upper``, the</span>
+<span class="sd">            quantiles of the simulated responses, arrays of shape</span>
+<span class="sd">            (steps + 1, neqs, neqs).</span>
+
+<span class="sd">        See Also</span>
+<span class="sd">        --------</span>
+<span class="sd">        irf_resim</span>
+<span class="sd">            The simulated responses.</span>
+<span class="sd">        """</span>
+        <span class="n">sims</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">irf_resim</span><span class="p">(</span>
+            <span class="n">orth</span><span class="o">=</span><span class="n">orth</span><span class="p">,</span> <span class="n">repl</span><span class="o">=</span><span class="n">repl</span><span class="p">,</span> <span class="n">steps</span><span class="o">=</span><span class="n">steps</span><span class="p">,</span> <span class="n">rng</span><span class="o">=</span><span class="n">rng</span><span class="p">,</span> <span class="n">burn</span><span class="o">=</span><span class="n">burn</span><span class="p">,</span> <span class="n">cum</span><span class="o">=</span><span class="n">cum</span>
+        <span class="p">)</span>
+        <span class="k">return</span> <span class="n">_mc_error_band</span><span class="p">(</span><span class="n">sims</span><span class="p">,</span> <span class="n">signif</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="VECMResults.irf_resim">
+<a class="viewcode-back" href="../../../../generated/statsmodels.tsa.vector_ar.vecm.VECMResults.irf_resim.html#statsmodels.tsa.vector_ar.vecm.VECMResults.irf_resim">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">irf_resim</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">orth</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">repl</span><span class="o">=</span><span class="mi">1000</span><span class="p">,</span> <span class="n">steps</span><span class="o">=</span><span class="mi">10</span><span class="p">,</span> <span class="n">rng</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">burn</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">cum</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Simulate the impulse responses.</span>
+
+<span class="sd">        .. versionadded:: 0.16.0</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        orth : bool, optional</span>
+<span class="sd">            Simulate the orthogonalized responses. The default is False.</span>
+<span class="sd">        repl : int, optional</span>
+<span class="sd">            Number of Monte Carlo replications. The default is 1000.</span>
+<span class="sd">        steps : int, optional</span>
+<span class="sd">            Number of periods after the impulse. The default is 10.</span>
+<span class="sd">        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional</span>
+<span class="sd">            Source of random numbers used for the Monte Carlo</span>
+<span class="sd">            replications. If `rng` is None, a new ``Generator`` is</span>
+<span class="sd">            created using fresh entropy from the operating system. If</span>
+<span class="sd">            `rng` is an int, a new ``RandomState`` instance is created,</span>
+<span class="sd">            seeded with `rng`; this integer-seeding behavior is</span>
+<span class="sd">            deprecated and will change to creating a ``Generator`` in a</span>
+<span class="sd">            future release. If `rng` is already a ``Generator`` or</span>
+<span class="sd">            ``RandomState`` instance, that instance is used.</span>
+<span class="sd">        burn : int, optional</span>
+<span class="sd">            Not used. The simulated samples start from the first `k_ar`</span>
+<span class="sd">            observations, so there are no initial observations to discard.</span>
+<span class="sd">        cum : bool, optional</span>
+<span class="sd">            Simulate the cumulative responses. The default is False.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        ndarray</span>
+<span class="sd">            The simulated responses, of shape (repl, steps + 1, neqs, neqs).</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        Each replication simulates a sample from the estimated VECM with</span>
+<span class="sd">        normal errors and estimates the VECM again from it, including the</span>
+<span class="sd">        cointegration vectors. The cointegration rank, the number of lags and</span>
+<span class="sd">        the deterministic terms are those of the model. The simulated samples</span>
+<span class="sd">        start from the first `k_ar` observations and use the observed values</span>
+<span class="sd">        of `exog` and `exog_coint`.</span>
+<span class="sd">        """</span>
+        <span class="n">rng</span> <span class="o">=</span> <span class="n">check_random_state</span><span class="p">(</span><span class="n">rng</span><span class="p">,</span> <span class="n">deprecated</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="n">neqs</span><span class="p">,</span> <span class="n">k_ar</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">neqs</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_ar</span>
+        <span class="c1"># the terms that are not lags of endog: deterministic and exogenous</span>
+        <span class="n">offset</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">k_ar</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">nobs</span><span class="p">,</span> <span class="n">neqs</span><span class="p">))</span>
+        <span class="n">offset</span><span class="p">[</span><span class="n">k_ar</span><span class="p">:]</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">alpha</span> <span class="o">@</span> <span class="bp">self</span><span class="o">.</span><span class="n">det_coef_coint</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="bp">self</span><span class="o">.</span><span class="n">_y_lag1</span><span class="p">[</span><span class="n">neqs</span><span class="p">:]</span>
+            <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">det_coef</span> <span class="o">@</span> <span class="bp">self</span><span class="o">.</span><span class="n">_delta_x</span><span class="p">[</span><span class="n">neqs</span> <span class="o">*</span> <span class="p">(</span><span class="n">k_ar</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span> <span class="p">:]</span>
+        <span class="p">)</span><span class="o">.</span><span class="n">T</span>
+        <span class="n">samples</span> <span class="o">=</span> <span class="n">varsim</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">var_rep</span><span class="p">,</span>
+            <span class="n">offset</span><span class="p">,</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">sigma_u</span><span class="p">,</span>
+            <span class="n">steps</span><span class="o">=</span><span class="nb">len</span><span class="p">(</span><span class="n">offset</span><span class="p">),</span>
+            <span class="n">initial_values</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">y_all</span><span class="p">[:,</span> <span class="p">:</span><span class="n">k_ar</span><span class="p">]</span><span class="o">.</span><span class="n">T</span><span class="p">,</span>
+            <span class="n">rng</span><span class="o">=</span><span class="n">rng</span><span class="p">,</span>
+            <span class="n">nsimulations</span><span class="o">=</span><span class="n">repl</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="n">sims</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">repl</span><span class="p">,</span> <span class="n">steps</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">neqs</span><span class="p">,</span> <span class="n">neqs</span><span class="p">))</span>
+        <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">sample</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">samples</span><span class="p">):</span>
+            <span class="n">res</span> <span class="o">=</span> <span class="n">VECM</span><span class="p">(</span>
+                <span class="n">sample</span><span class="p">,</span>
+                <span class="n">exog</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span>
+                <span class="n">exog_coint</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">exog_coint</span><span class="p">,</span>
+                <span class="n">k_ar_diff</span><span class="o">=</span><span class="n">k_ar</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span>
+                <span class="n">coint_rank</span><span class="o">=</span><span class="nb">min</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">coint_rank</span><span class="p">,</span> <span class="n">neqs</span><span class="p">),</span>
+                <span class="n">deterministic</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">deterministic</span><span class="p">,</span>
+                <span class="n">seasons</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">seasons</span><span class="p">,</span>
+                <span class="n">first_season</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">first_season</span><span class="p">,</span>
+            <span class="p">)</span><span class="o">.</span><span class="n">fit</span><span class="p">()</span>
+            <span class="n">sims</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">orth_ma_rep</span><span class="p">(</span><span class="n">steps</span><span class="p">)</span> <span class="k">if</span> <span class="n">orth</span> <span class="k">else</span> <span class="n">res</span><span class="o">.</span><span class="n">ma_rep</span><span class="p">(</span><span class="n">steps</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">sims</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="k">if</span> <span class="n">cum</span> <span class="k">else</span> <span class="n">sims</span></div>
 
 
 <div class="viewcode-block" id="VECMResults.fittedvalues">
