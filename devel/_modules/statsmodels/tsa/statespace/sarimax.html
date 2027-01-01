@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tsa.statespace.sarimax &#8212; statsmodels 0.16.0 (+8308)</title>
+    <title>statsmodels.tsa.statespace.sarimax &#8212; statsmodels 0.16.0 (+8465)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8308)" />
+  <meta name="docsearch:version" content="0.16.0 (+8465)" />
     <meta name="docbuild:last-update" content="Jan 01, 2027"/>
   
     
@@ -567,6 +567,7 @@
 <span class="sd">License: Simplified-BSD</span>
 <span class="sd">"""</span>
 
+<span class="kn">from</span><span class="w"> </span><span class="nn">functools</span><span class="w"> </span><span class="kn">import</span> <span class="n">wraps</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">warnings</span><span class="w"> </span><span class="kn">import</span> <span class="n">warn</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -740,7 +741,26 @@
 <span class="sd">    use_exact_diffuse : bool, optional</span>
 <span class="sd">        Whether or not to use exact diffuse initialization for non-stationary</span>
 <span class="sd">        states. Default is False (in which case approximate diffuse</span>
-<span class="sd">        initialization is used).</span>
+<span class="sd">        initialization is used). The variance of the approximate diffuse</span>
+<span class="sd">        states is the keyword argument `initial_variance`. If it is not given,</span>
+<span class="sd">        it is 1e6 (1e10 if the regression coefficients are in the state</span>
+<span class="sd">        vector) times the mean of the squared first differences of `endog`,</span>
+<span class="sd">        but not less than the mean of the squared `endog` up to 1e6 (1e10).</span>
+<span class="sd">        For a regression coefficient in the state vector, it is divided by the</span>
+<span class="sd">        mean square of the column of `exog`. With `concentrate_scale`, it is</span>
+<span class="sd">        relative to the scale and is 1e6 (1e10).</span>
+
+<span class="sd">        With approximate diffuse initialization and two or more diffuse</span>
+<span class="sd">        states, the smoothed variances and covariances of the first periods</span>
+<span class="sd">        can be rounding error, even negative, if they are small relative to</span>
+<span class="sd">        this initial variance. Use exact diffuse initialization if these are</span>
+<span class="sd">        needed.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           The default variance depends on the data. It was 1e6 (1e10) in all</span>
+<span class="sd">           units of the data, which is not diffuse for data with large values:</span>
+<span class="sd">           estimates and forecasts change.</span>
 <span class="sd">    dates : array_like of datetime, optional</span>
 <span class="sd">        If no index is given by `endog` or `exog`, an array-like object of</span>
 <span class="sd">        datetime objects can be provided.</span>
@@ -961,6 +981,14 @@
 <span class="sd">       that with more than one difference, for example a seasonal</span>
 <span class="sd">       difference, predictions and forecasts had labels that were too small.</span>
 
+<span class="sd">    .. versionchanged:: 0.16.0</span>
+
+<span class="sd">       With a `trend`, the starting parameters are computed from the data</span>
+<span class="sd">       without the trend, and `fit` measures the trend parameters that the</span>
+<span class="sd">       optimizer works with from the trend of the data. Before, fits of data</span>
+<span class="sd">       with a mean far from zero could stop short of the maximum of the</span>
+<span class="sd">       likelihood. Estimates change.</span>
+
 <span class="sd">    Detailed information about state space models can be found in [1]_. Some</span>
 <span class="sd">    specific references are:</span>
 
@@ -984,6 +1012,9 @@
 <span class="sd">       Time Series Analysis by State Space Methods: Second Edition.</span>
 <span class="sd">       Oxford University Press.</span>
 <span class="sd">    """</span>
+
+    <span class="c1"># Set by `fit` while it runs, see `transform_params`</span>
+    <span class="n">_trend_shift</span> <span class="o">=</span> <span class="kc">None</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">endog</span><span class="p">,</span> <span class="n">exog</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">order</span><span class="o">=</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span>
                  <span class="n">seasonal_order</span><span class="o">=</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="n">trend</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
@@ -1160,12 +1191,6 @@
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">state_regression</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">time_varying_regression</span><span class="p">:</span>
             <span class="n">k_posdef</span> <span class="o">+=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_exog</span>
 
-        <span class="c1"># Diffuse initialization can be more sensistive to the variance value</span>
-        <span class="c1"># in the case of state regression, so set a higher than usual default</span>
-        <span class="c1"># variance</span>
-        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">state_regression</span><span class="p">:</span>
-            <span class="n">kwargs</span><span class="o">.</span><span class="n">setdefault</span><span class="p">(</span><span class="s2">"initial_variance"</span><span class="p">,</span> <span class="mf">1e10</span><span class="p">)</span>
-
         <span class="c1"># Handle non-default loglikelihood burn</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_loglikelihood_burn</span> <span class="o">=</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"loglikelihood_burn"</span><span class="p">)</span>
 
@@ -1275,9 +1300,15 @@
                             <span class="s2">"hamilton_representation"</span><span class="p">,</span> <span class="s2">"concentrate_scale"</span><span class="p">,</span>
                             <span class="s2">"trend_offset"</span><span class="p">]</span> <span class="o">+</span> <span class="nb">list</span><span class="p">(</span><span class="n">kwargs</span><span class="o">.</span><span class="n">keys</span><span class="p">())</span>
 
-        <span class="c1"># Initialize the state</span>
+        <span class="c1"># Initialize the state. Diffuse initialization can be more sensitive to</span>
+        <span class="c1"># the variance value in the case of state regression, so the default</span>
+        <span class="c1"># variance is higher there</span>
+        <span class="k">if</span> <span class="s2">"initial_variance"</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">kwargs</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_set_data_prior</span><span class="p">(</span><span class="mf">1e10</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">state_regression</span> <span class="k">else</span> <span class="mf">1e6</span><span class="p">)</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initialization</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">initialize_default</span><span class="p">()</span>
+        <span class="k">elif</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"initialization"</span><span class="p">)</span> <span class="o">==</span> <span class="s2">"approximate_diffuse"</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initialize_approximate_diffuse</span><span class="p">()</span>
 
 <div class="viewcode-block" id="SARIMAX.prepare_data">
 <a class="viewcode-back" href="../../../../generated/statsmodels.tsa.statespace.sarimax.SARIMAX.prepare_data.html#statsmodels.tsa.statespace.sarimax.SARIMAX.prepare_data">[docs]</a>
@@ -1404,10 +1435,15 @@
 <span class="sd">        approximate_diffuse_variance : float, optional</span>
 <span class="sd">            The initial variance of the diffuse states if `use_exact_diffuse`</span>
 <span class="sd">            is False. Default is the `initial_variance` of the state space</span>
-<span class="sd">            representation.</span>
+<span class="sd">            representation. If that is the default computed from the data,</span>
+<span class="sd">            the variance of each regression coefficient in the state vector is</span>
+<span class="sd">            divided by the mean square of its column of `exog`.</span>
 <span class="sd">        """</span>
+        <span class="n">regression_variances</span> <span class="o">=</span> <span class="p">[]</span>
         <span class="k">if</span> <span class="n">approximate_diffuse_variance</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">approximate_diffuse_variance</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initial_variance</span>
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">state_regression</span> <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">use_exact_diffuse</span><span class="p">:</span>
+                <span class="n">regression_variances</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_regression_state_variances</span><span class="p">()</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">use_exact_diffuse</span><span class="p">:</span>
             <span class="n">diffuse_type</span> <span class="o">=</span> <span class="s2">"diffuse"</span>
         <span class="k">else</span><span class="p">:</span>
@@ -1424,6 +1460,8 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">k_states</span><span class="p">,</span>
             <span class="n">approximate_diffuse_variance</span><span class="o">=</span><span class="n">approximate_diffuse_variance</span><span class="p">)</span>
 
+        <span class="c1"># Regression states with their own variance are set one by one</span>
+        <span class="n">end</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_states</span> <span class="o">-</span> <span class="nb">len</span><span class="p">(</span><span class="n">regression_variances</span><span class="p">)</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">enforce_stationarity</span><span class="p">:</span>
             <span class="c1"># Differencing operators are at the beginning</span>
             <span class="n">init</span><span class="o">.</span><span class="n">set</span><span class="p">((</span><span class="mi">0</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_states_diff</span><span class="p">),</span> <span class="n">diffuse_type</span><span class="p">)</span>
@@ -1432,15 +1470,15 @@
                       <span class="bp">self</span><span class="o">.</span><span class="n">_k_states_diff</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_order</span><span class="p">),</span>
                      <span class="s2">"stationary"</span><span class="p">)</span>
             <span class="c1"># Regression components at the end</span>
-            <span class="n">init</span><span class="o">.</span><span class="n">set</span><span class="p">((</span><span class="bp">self</span><span class="o">.</span><span class="n">_k_states_diff</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_order</span><span class="p">,</span>
-                      <span class="bp">self</span><span class="o">.</span><span class="n">_k_states_diff</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_order</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_exog</span><span class="p">),</span>
-                     <span class="n">diffuse_type</span><span class="p">)</span>
+            <span class="n">init</span><span class="o">.</span><span class="n">set</span><span class="p">((</span><span class="bp">self</span><span class="o">.</span><span class="n">_k_states_diff</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_order</span><span class="p">,</span> <span class="n">end</span><span class="p">),</span> <span class="n">diffuse_type</span><span class="p">)</span>
         <span class="c1"># If we're not enforcing a stationarity, then we cannot initialize a</span>
         <span class="c1"># stationary component</span>
         <span class="k">else</span><span class="p">:</span>
-            <span class="n">init</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="kc">None</span><span class="p">,</span> <span class="n">diffuse_type</span><span class="p">)</span>
+            <span class="n">init</span><span class="o">.</span><span class="n">set</span><span class="p">((</span><span class="mi">0</span><span class="p">,</span> <span class="n">end</span><span class="p">),</span> <span class="n">diffuse_type</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">variance</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">regression_variances</span><span class="p">,</span> <span class="n">end</span><span class="p">):</span>
+            <span class="n">init</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">diffuse_type</span><span class="p">,</span> <span class="n">approximate_diffuse_variance</span><span class="o">=</span><span class="n">variance</span><span class="p">)</span>
 
-        <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initialization</span> <span class="o">=</span> <span class="n">init</span></div>
+        <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initialization</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data_initialization</span> <span class="o">=</span> <span class="n">init</span></div>
 
 
     <span class="nd">@property</span>
@@ -1697,10 +1735,23 @@
         <span class="k">return</span> <span class="p">(</span><span class="n">params_trend</span><span class="p">,</span> <span class="n">params_ar</span><span class="p">,</span> <span class="n">params_ma</span><span class="p">,</span>
                 <span class="n">params_variance</span><span class="p">)</span>
 
-    <span class="nd">@property</span>
-    <span class="k">def</span><span class="w"> </span><span class="nf">start_params</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-<span class="w">        </span><span class="sd">"""Starting parameters for maximum likelihood estimation"""</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_start_regression</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Least squares estimate of the regression and trend effects</span>
 
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        resid : ndarray</span>
+<span class="sd">            The (differenced) data, without missing values and without the</span>
+<span class="sd">            trend and regression effects.</span>
+<span class="sd">        trend_data : ndarray</span>
+<span class="sd">            The trend regressors for the observations in `resid`.</span>
+<span class="sd">        trend_coefs : ndarray</span>
+<span class="sd">            Coefficients of the trend regressors. They describe the mean of</span>
+<span class="sd">            the data, not the intercept of the difference equation.</span>
+<span class="sd">        exog_coefs : ndarray</span>
+<span class="sd">            Coefficients of `exog`.</span>
+<span class="sd">        """</span>
         <span class="c1"># Perform differencing if necessary (i.e., if simple differencing is</span>
         <span class="c1"># false so that the state-space model will use the entire dataset)</span>
         <span class="n">trend_data</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_trend_data</span>
@@ -1730,19 +1781,32 @@
                 <span class="n">exog</span> <span class="o">=</span> <span class="n">exog</span><span class="p">[</span><span class="n">mask</span><span class="p">]</span>
             <span class="n">trend_data</span> <span class="o">=</span> <span class="n">trend_data</span><span class="p">[</span><span class="n">mask</span><span class="p">]</span>
 
-        <span class="c1"># Regression effects via OLS</span>
-        <span class="n">params_exog</span> <span class="o">=</span> <span class="p">[]</span>
-        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_exog</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
-            <span class="n">params_exog</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">pinv</span><span class="p">(</span><span class="n">exog</span><span class="p">)</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">endog</span><span class="p">)</span>
-            <span class="n">endog</span> <span class="o">=</span> <span class="n">endog</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">exog</span><span class="p">,</span> <span class="n">params_exog</span><span class="p">)</span>
+        <span class="c1"># Regression and trend effects via OLS</span>
+        <span class="n">trend</span> <span class="o">=</span> <span class="n">trend_data</span><span class="p">[:,</span> <span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_trend</span><span class="p">]</span>
+        <span class="n">regressors</span> <span class="o">=</span> <span class="n">trend</span> <span class="k">if</span> <span class="n">exog</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">c_</span><span class="p">[</span><span class="n">trend</span><span class="p">,</span> <span class="n">exog</span><span class="p">]</span>
+        <span class="n">coefs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">pinv</span><span class="p">(</span><span class="n">regressors</span><span class="p">)</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">endog</span><span class="p">)</span>
+        <span class="k">if</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_k_trend</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_exog</span>
+                <span class="ow">and</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">matrix_rank</span><span class="p">(</span><span class="n">regressors</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">regressors</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]):</span>
+            <span class="c1"># For example a constant in exog: exog first, then the trend</span>
+            <span class="n">exog_coefs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">pinv</span><span class="p">(</span><span class="n">exog</span><span class="p">)</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">endog</span><span class="p">)</span>
+            <span class="n">trend_coefs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">pinv</span><span class="p">(</span><span class="n">trend</span><span class="p">)</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">endog</span> <span class="o">-</span> <span class="n">exog</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">exog_coefs</span><span class="p">))</span>
+            <span class="n">coefs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="n">trend_coefs</span><span class="p">,</span> <span class="n">exog_coefs</span><span class="p">]</span>
+        <span class="k">return</span> <span class="p">(</span><span class="n">endog</span> <span class="o">-</span> <span class="n">regressors</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">coefs</span><span class="p">),</span> <span class="n">trend</span><span class="p">,</span>
+                <span class="n">coefs</span><span class="p">[:</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_trend</span><span class="p">],</span> <span class="n">coefs</span><span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">_k_trend</span><span class="p">:])</span>
+
+    <span class="nd">@property</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">start_params</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Starting parameters for maximum likelihood estimation"""</span>
+        <span class="n">endog</span><span class="p">,</span> <span class="n">trend</span><span class="p">,</span> <span class="n">trend_coefs</span><span class="p">,</span> <span class="n">params_exog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_start_regression</span><span class="p">()</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">state_regression</span><span class="p">:</span>
             <span class="n">params_exog</span> <span class="o">=</span> <span class="p">[]</span>
 
-        <span class="c1"># Non-seasonal ARMA component and trend</span>
+        <span class="c1"># Non-seasonal ARMA component and trend. The data have no trend any</span>
+        <span class="c1"># more, so that `params_trend` is what the trend of the data misses</span>
         <span class="p">(</span><span class="n">params_trend</span><span class="p">,</span> <span class="n">params_ar</span><span class="p">,</span> <span class="n">params_ma</span><span class="p">,</span>
          <span class="n">params_variance</span><span class="p">)</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_conditional_sum_squares</span><span class="p">(</span>
             <span class="n">endog</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_ar</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">polynomial_ar</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_ma</span><span class="p">,</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">polynomial_ma</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_trend</span><span class="p">,</span> <span class="n">trend_data</span><span class="p">,</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">polynomial_ma</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_trend</span><span class="p">,</span> <span class="n">trend</span><span class="p">,</span>
             <span class="n">warning_description</span><span class="o">=</span><span class="s2">"ARMA and trend"</span><span class="p">)</span>
 
         <span class="c1"># If we have estimated non-stationary start parameters but enforce</span>
@@ -1757,6 +1821,10 @@
                  <span class="s2">" found. Using zeros as starting parameters."</span><span class="p">,</span>
                  <span class="n">EstimationWarning</span><span class="p">,</span> <span class="n">stacklevel</span><span class="o">=</span><span class="n">_stacklevel_outside_statsmodels</span><span class="p">())</span>
             <span class="n">params_ar</span> <span class="o">*=</span> <span class="mi">0</span>
+            <span class="c1"># The MA estimates belong to the rejected AR estimates, and with</span>
+            <span class="c1"># them alone the start values can be far from the data</span>
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_trend</span><span class="p">:</span>
+                <span class="n">params_ma</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">params_ma</span><span class="p">)</span> <span class="o">*</span> <span class="mi">0</span>
 
         <span class="c1"># If we have estimated non-invertible start parameters but enforce</span>
         <span class="c1"># invertibility is on, raise an error</span>
@@ -1804,6 +1872,30 @@
                  <span class="n">EstimationWarning</span><span class="p">,</span> <span class="n">stacklevel</span><span class="o">=</span><span class="n">_stacklevel_outside_statsmodels</span><span class="p">())</span>
             <span class="n">params_seasonal_ma</span> <span class="o">*=</span> <span class="mi">0</span>
 
+        <span class="c1"># The trend parameters are the intercept of the difference equation:</span>
+        <span class="c1"># add the AR polynomial applied to the trend of the data</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_trend</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="n">polynomial</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">lags</span><span class="p">,</span> <span class="n">estimates</span> <span class="ow">in</span> <span class="p">(</span>
+                <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">polynomial_ar</span><span class="p">,</span> <span class="n">params_ar</span><span class="p">),</span>
+                <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">polynomial_seasonal_ar</span><span class="p">,</span> <span class="n">params_seasonal_ar</span><span class="p">),</span>
+            <span class="p">):</span>
+                <span class="n">factor</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">lags</span><span class="p">))</span>
+                <span class="n">factor</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">nonzero</span><span class="p">(</span><span class="n">lags</span><span class="p">)[</span><span class="mi">0</span><span class="p">]]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">estimates</span><span class="p">)]</span>
+                <span class="n">polynomial</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">convolve</span><span class="p">(</span><span class="n">polynomial</span><span class="p">,</span> <span class="n">factor</span><span class="p">)</span>
+            <span class="n">intercept</span> <span class="o">=</span> <span class="n">trend_coefs</span> <span class="o">*</span> <span class="n">polynomial</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+            <span class="n">k</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">polynomial</span><span class="p">)</span> <span class="o">-</span> <span class="mi">1</span>
+            <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">trend</span><span class="p">)</span> <span class="o">&gt;</span> <span class="n">k</span><span class="p">:</span>
+                <span class="n">mean</span> <span class="o">=</span> <span class="n">trend</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">trend_coefs</span><span class="p">)</span>
+                <span class="n">filtered</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span>
+                    <span class="n">value</span> <span class="o">*</span> <span class="n">mean</span><span class="p">[</span><span class="n">k</span> <span class="o">-</span> <span class="n">i</span> <span class="p">:</span> <span class="nb">len</span><span class="p">(</span><span class="n">mean</span><span class="p">)</span> <span class="o">-</span> <span class="n">i</span><span class="p">]</span>
+                    <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">polynomial</span><span class="p">)</span>
+                <span class="p">)</span>
+                <span class="n">intercept</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">pinv</span><span class="p">(</span><span class="n">trend</span><span class="p">[</span><span class="n">k</span><span class="p">:])</span><span class="o">.</span><span class="n">dot</span><span class="p">(</span><span class="n">filtered</span><span class="p">)</span>
+            <span class="n">params_trend</span> <span class="o">=</span> <span class="n">intercept</span> <span class="o">+</span> <span class="n">params_trend</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span>
+                <span class="n">np</span><span class="o">.</span><span class="n">r_</span><span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">params_seasonal_ar</span><span class="p">)]</span>
+            <span class="p">)</span>
+
         <span class="c1"># Variances</span>
         <span class="n">params_exog_variance</span> <span class="o">=</span> <span class="p">[]</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">state_regression</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">time_varying_regression</span><span class="p">:</span>
@@ -1843,6 +1935,61 @@
             <span class="n">params_measurement_variance</span><span class="p">,</span>
             <span class="n">params_variance</span>
         <span class="p">]</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_ar_sum</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">params</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""phi(1) * Phi(1), from all of the transformed parameters"""</span>
+        <span class="n">start</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_trend</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_exog</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">mle_regression</span>
+        <span class="n">end</span> <span class="o">=</span> <span class="n">start</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_ar_params</span>
+        <span class="n">ar_sum</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="n">start</span><span class="p">:</span><span class="n">end</span><span class="p">])</span>
+        <span class="n">start</span> <span class="o">=</span> <span class="n">end</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_ma_params</span>
+        <span class="n">end</span> <span class="o">=</span> <span class="n">start</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">k_seasonal_ar_params</span>
+        <span class="k">return</span> <span class="n">ar_sum</span> <span class="o">*</span> <span class="p">(</span><span class="mi">1</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">params</span><span class="p">[</span><span class="n">start</span><span class="p">:</span><span class="n">end</span><span class="p">]))</span>
+
+    <span class="nd">@wraps</span><span class="p">(</span><span class="n">MLEModel</span><span class="o">.</span><span class="n">fit</span><span class="p">)</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">fit</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">start_params</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">transformed</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+        <span class="n">includes_fixed</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+        <span class="n">cov_type</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">cov_kwds</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">method</span><span class="o">=</span><span class="s2">"lbfgs"</span><span class="p">,</span>
+        <span class="o">*</span><span class="n">args</span><span class="p">,</span>
+        <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
+    <span class="p">):</span>
+        <span class="c1"># The intercept is about the mean times phi(1) * Phi(1), so that it is</span>
+        <span class="c1"># strongly tied to the autoregressive parameters if the mean is large,</span>
+        <span class="c1"># and the optimizers that use derivatives stop short of the maximum.</span>
+        <span class="c1"># For them, the untransformed trend parameters are therefore measured</span>
+        <span class="c1"># from that value at the least squares trend of the data while</span>
+        <span class="c1"># fitting, see `transform_params`. The derivative-free methods would</span>
+        <span class="c1"># take steps that are too small for a parameter that starts near 0.</span>
+        <span class="k">if</span> <span class="p">(</span>
+            <span class="n">method</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"lbfgs"</span><span class="p">,</span> <span class="s2">"bfgs"</span><span class="p">,</span> <span class="s2">"cg"</span><span class="p">,</span> <span class="s2">"ncg"</span><span class="p">,</span> <span class="s2">"newton"</span><span class="p">)</span>
+            <span class="ow">and</span> <span class="n">transformed</span>
+            <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_trend</span> <span class="o">&gt;</span> <span class="mi">0</span>
+            <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_has_fixed_params</span>
+        <span class="p">):</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_trend_shift</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_start_regression</span><span class="p">()[</span><span class="mi">2</span><span class="p">]</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">res</span> <span class="o">=</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span>
+                <span class="n">start_params</span><span class="p">,</span>
+                <span class="n">transformed</span><span class="p">,</span>
+                <span class="n">includes_fixed</span><span class="p">,</span>
+                <span class="n">cov_type</span><span class="p">,</span>
+                <span class="n">cov_kwds</span><span class="p">,</span>
+                <span class="n">method</span><span class="p">,</span>
+                <span class="o">*</span><span class="n">args</span><span class="p">,</span>
+                <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
+            <span class="p">)</span>
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_trend_shift</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">res</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">):</span>
+                <span class="c1"># The unconstrained parameters in the usual form</span>
+                <span class="n">res</span><span class="o">.</span><span class="n">mlefit</span><span class="o">.</span><span class="n">params</span><span class="p">[:</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_trend</span><span class="p">]</span> <span class="o">+=</span> <span class="p">(</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_trend_shift</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">_ar_sum</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">params</span><span class="p">)</span>
+                <span class="p">)</span>
+        <span class="k">finally</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_trend_shift</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">return</span> <span class="n">res</span>
 
     <span class="nd">@property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">endog_names</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
@@ -2179,6 +2326,12 @@
             <span class="c1"># start += 1</span>
             <span class="c1"># end += 1</span>
 
+        <span class="c1"># Only while fitting, see `fit`</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_trend_shift</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">constrained</span><span class="p">[:</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_trend</span><span class="p">]</span> <span class="o">+=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_trend_shift</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">_ar_sum</span><span class="p">(</span>
+                <span class="n">constrained</span>
+            <span class="p">)</span>
+
         <span class="k">return</span> <span class="n">constrained</span></div>
 
 
@@ -2285,6 +2438,11 @@
             <span class="n">unconstrained</span><span class="p">[</span><span class="n">start</span><span class="p">]</span> <span class="o">=</span> <span class="n">constrained</span><span class="p">[</span><span class="n">start</span><span class="p">]</span><span class="o">**</span><span class="mf">0.5</span>
             <span class="c1"># start += 1</span>
             <span class="c1"># end += 1</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_trend_shift</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">unconstrained</span><span class="p">[:</span> <span class="bp">self</span><span class="o">.</span><span class="n">_k_trend</span><span class="p">]</span> <span class="o">-=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_trend_shift</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">_ar_sum</span><span class="p">(</span>
+                <span class="n">constrained</span>
+            <span class="p">)</span>
 
         <span class="k">return</span> <span class="n">unconstrained</span></div>
 

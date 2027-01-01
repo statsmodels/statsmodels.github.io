@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tsa.statespace.mlemodel &#8212; statsmodels 0.16.0 (+8308)</title>
+    <title>statsmodels.tsa.statespace.mlemodel &#8212; statsmodels 0.16.0 (+8465)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8308)" />
+  <meta name="docsearch:version" content="0.16.0 (+8465)" />
     <meta name="docbuild:last-update" content="Jan 01, 2027"/>
   
     
@@ -766,6 +766,12 @@
     <span class="c1"># not deprecated as in other models</span>
     <span class="n">_allow_complex_data</span> <span class="o">=</span> <span class="kc">True</span>
 
+    <span class="c1"># The variance of the default approximate diffuse initialization and the</span>
+    <span class="c1"># mean squares of the columns of exog, if they are computed from the data</span>
+    <span class="c1"># (see `_set_data_prior`), and the Initialization made from them</span>
+    <span class="n">_data_prior</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">_data_initialization</span> <span class="o">=</span> <span class="kc">None</span>
+
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">endog</span><span class="p">,</span> <span class="n">k_states</span><span class="p">,</span> <span class="n">exog</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">dates</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">freq</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
         <span class="c1"># Initialize the model base. The keyword arguments, stored to recreate</span>
         <span class="c1"># the model, are for the state space representation, so that a</span>
@@ -879,6 +885,88 @@
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__getitem__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">key</span><span class="p">):</span>
         <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="fm">__getitem__</span><span class="p">(</span><span class="n">key</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_set_data_prior</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">factor</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Set the default variance of the approximate diffuse initialization</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        factor : float</span>
+<span class="sd">            The variance relative to the size of the changes of the data.</span>
+
+<span class="sd">        Notes</span>
+<span class="sd">        -----</span>
+<span class="sd">        The variance is `factor` times the mean square of the first</span>
+<span class="sd">        differences of `endog`, but not less than the smaller of `factor` and</span>
+<span class="sd">        the mean square of `endog`.</span>
+<span class="sd">        """</span>
+        <span class="c1"># A concentrated scale already makes the states relative to the data</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">filter_concentrated</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initial_variance</span> <span class="o">=</span> <span class="n">factor</span>
+            <span class="k">return</span>
+
+        <span class="n">endog</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">)]</span>
+        <span class="n">endog</span> <span class="o">=</span> <span class="n">endog</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">result_type</span><span class="p">(</span><span class="n">endog</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">))</span>
+        <span class="c1"># The mean square of the first differences is the size of the noise</span>
+        <span class="c1"># also if the data have a trend, unlike their variance. A variance</span>
+        <span class="c1"># far above the noise would lose precision in the filter and smoother</span>
+        <span class="n">scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">endog</span><span class="p">))</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span> <span class="k">if</span> <span class="n">endog</span><span class="o">.</span><span class="n">size</span> <span class="o">&gt;</span> <span class="mi">1</span> <span class="k">else</span> <span class="mi">0</span>
+        <span class="n">level</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">endog</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span> <span class="k">if</span> <span class="n">endog</span><span class="o">.</span><span class="n">size</span> <span class="k">else</span> <span class="mi">0</span>
+        <span class="c1"># Constant data (also up to rounding errors) have no size</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">scale</span> <span class="o">&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">finfo</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span><span class="o">.</span><span class="n">eps</span> <span class="o">*</span> <span class="n">level</span><span class="p">:</span>
+            <span class="n">scale</span> <span class="o">=</span> <span class="mi">1</span>
+        <span class="c1"># The mean of the prior is 0, so that it has to cover the level of the</span>
+        <span class="c1"># data too, if this is far above the noise</span>
+        <span class="n">variance</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="nb">max</span><span class="p">(</span><span class="n">factor</span> <span class="o">*</span> <span class="n">scale</span><span class="p">,</span> <span class="nb">min</span><span class="p">(</span><span class="n">factor</span><span class="p">,</span> <span class="n">level</span><span class="p">)))</span>
+
+        <span class="n">exog_scale</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">exog_scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+            <span class="n">exog_scale</span><span class="p">[</span><span class="o">~</span><span class="p">(</span><span class="n">exog_scale</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)]</span> <span class="o">=</span> <span class="mi">1</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initial_variance</span> <span class="o">=</span> <span class="n">variance</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_data_prior</span> <span class="o">=</span> <span class="n">variance</span><span class="p">,</span> <span class="n">exog_scale</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_regression_state_variances</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Default variances of regression coefficients in the state vector</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        sequence</span>
+<span class="sd">            One variance for each column of `exog`, in the units of its</span>
+<span class="sd">            coefficient. Empty if `initial_variance` is not the one computed</span>
+<span class="sd">            from the data.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data_prior</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initial_variance</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data_prior</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="p">):</span>
+            <span class="k">return</span> <span class="p">[]</span>
+        <span class="n">variance</span><span class="p">,</span> <span class="n">exog_scale</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data_prior</span>
+        <span class="k">return</span> <span class="n">variance</span> <span class="o">/</span> <span class="n">exog_scale</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_keep_prior_of</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">model</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Use the initialization of `model`, if both have the default one</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        model : MLEModel</span>
+<span class="sd">            The model that `self` is a clone of.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="p">(</span>
+            <span class="n">model</span><span class="o">.</span><span class="n">_data_prior</span> <span class="ow">is</span> <span class="kc">None</span>
+            <span class="ow">or</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data_prior</span> <span class="ow">is</span> <span class="kc">None</span>
+            <span class="ow">or</span> <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initialization</span> <span class="ow">is</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_data_initialization</span>
+        <span class="p">):</span>
+            <span class="k">return</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initial_variance</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">ssm</span><span class="o">.</span><span class="n">initial_variance</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_data_prior</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">_data_prior</span>
+        <span class="c1"># Keep a loglikelihood_burn that was set on the new model</span>
+        <span class="n">burn</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">loglikelihood_burn</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">initialize_default</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">loglikelihood_burn</span> <span class="o">=</span> <span class="n">burn</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_get_init_kwds</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
         <span class="c1"># Get keywords based on model attributes</span>
@@ -6515,6 +6603,11 @@
 <span class="sd">        Freq: Y-DEC, dtype: float64</span>
 <span class="sd">        """</span>
         <span class="n">mod</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">clone</span><span class="p">(</span><span class="n">endog</span><span class="p">,</span> <span class="n">exog</span><span class="o">=</span><span class="n">exog</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+
+        <span class="c1"># Parameters that are not estimated again keep the initialization that</span>
+        <span class="c1"># goes with them; new data can be too short to compute one</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">refit</span><span class="p">:</span>
+            <span class="n">mod</span><span class="o">.</span><span class="n">_keep_prior_of</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="p">)</span>
 
         <span class="k">if</span> <span class="n">copy_initialization</span><span class="p">:</span>
             <span class="n">init</span> <span class="o">=</span> <span class="n">Initialization</span><span class="o">.</span><span class="n">from_results</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">filter_results</span><span class="p">)</span>

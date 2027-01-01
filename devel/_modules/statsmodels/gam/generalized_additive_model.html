@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.gam.generalized_additive_model &#8212; statsmodels 0.16.0 (+8308)</title>
+    <title>statsmodels.gam.generalized_additive_model &#8212; statsmodels 0.16.0 (+8465)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8308)" />
+  <meta name="docsearch:version" content="0.16.0 (+8465)" />
     <meta name="docbuild:last-update" content="Jan 01, 2027"/>
   
     
@@ -573,6 +573,7 @@
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">collections.abc</span><span class="w"> </span><span class="kn">import</span> <span class="n">Iterable</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">copy</span>  <span class="c1"># check if needed when dropping python 2.7</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">functools</span><span class="w"> </span><span class="kn">import</span> <span class="n">partial</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -763,11 +764,33 @@
 <span class="sd">           statistic instead of the deviance.</span>
 <span class="sd">    cv : float</span>
 <span class="sd">        cross-validation criterion computed as</span>
-<span class="sd">        ``cv = ((resid_pearson / (1 - hat_matrix_diag))**2).sum() / nobs``</span>
+<span class="sd">        ``cv = ((resid_pearson / (1 - hat_matrix_diag))**2).sum() / nobs``.</span>
+<span class="sd">        With frequency weights ``f``, it is that of the data with each</span>
+<span class="sd">        observation repeated ``f`` times,</span>
+<span class="sd">        ``(f * (resid_pearson / (1 - hat_matrix_diag / f))**2).sum() / f.sum()``.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           Before, with ``freq_weights``, each observation was counted once,</span>
+<span class="sd">           with the leverage of all its copies, and the sum was divided by</span>
+<span class="sd">           the sum of the frequency weights.</span>
 
 <span class="sd">    Notes</span>
 <span class="sd">    -----</span>
 <span class="sd">    status: experimental</span>
+
+<span class="sd">    The covariance of the parameters of a fit with ``method="pirls"`` is based</span>
+<span class="sd">    on the expected hessian. ``edf``, ``hat_matrix_diag``,</span>
+<span class="sd">    ``get_hat_matrix_diag`` and ``get_influence`` use the expected hessian</span>
+<span class="sd">    too, also with ``observed=True``. The two hessians differ only for</span>
+<span class="sd">    non-canonical link functions.</span>
+
+<span class="sd">    .. versionchanged:: 0.16.0</span>
+
+<span class="sd">       After PIRLS, the hat matrix combined the observed hessian with the</span>
+<span class="sd">       covariance from the expected hessian, so that ``edf``, ``df_model``,</span>
+<span class="sd">       ``scale``, ``bse`` and the criteria for the choice of the penalization</span>
+<span class="sd">       were wrong for non-canonical link functions.</span>
 
 <span class="sd">    Warning: some inherited methods might not correctly take account of the</span>
 <span class="sd">    penalization.</span>
@@ -781,6 +804,9 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">params</span> <span class="o">=</span> <span class="n">params</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">normalized_cov_params</span> <span class="o">=</span> <span class="n">normalized_cov_params</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">scale</span> <span class="o">=</span> <span class="n">scale</span>
+        <span class="c1"># whether normalized_cov_params comes from the observed hessian, the</span>
+        <span class="c1"># weights of the hat matrix have to come from the same hessian</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_observed_cov</span> <span class="o">=</span> <span class="n">kwds</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">"observed_cov"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
         <span class="n">edf</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">edf</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">df_model</span> <span class="o">=</span> <span class="n">edf</span> <span class="o">-</span> <span class="mi">1</span>  <span class="c1"># assume constant</span>
         <span class="c1"># frequency weights count observations</span>
@@ -1172,6 +1198,10 @@
         <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">wald_test</span><span class="p">(</span><span class="n">constraints</span><span class="p">,</span> <span class="n">df_constraints</span><span class="o">=</span><span class="n">df_constraints</span><span class="p">)</span></div>
 
 
+    <span class="k">def</span><span class="w"> </span><span class="nf">_hat_weights</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">observed</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">warn</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+        <span class="n">observed</span> <span class="o">=</span> <span class="n">observed</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">_observed_cov</span>
+        <span class="k">return</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">_hat_weights</span><span class="p">(</span><span class="n">observed</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="n">scale</span><span class="p">,</span> <span class="n">warn</span><span class="o">=</span><span class="n">warn</span><span class="p">)</span>
+
     <span class="k">def</span><span class="w"> </span><span class="nf">_inverse_information</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">wexog</span><span class="p">):</span>
         <span class="c1"># the information matrix includes the penalty, as in the hat matrix</span>
         <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">normalized_cov_params</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">scale</span>
@@ -1190,7 +1220,8 @@
 <span class="sd">            In the case of a canonical link function both are the same.</span>
 <span class="sd">            This is only relevant for models that implement both observed</span>
 <span class="sd">            and expected Hessian, which is currently only GLM. Other</span>
-<span class="sd">            models only use the observed Hessian.</span>
+<span class="sd">            models only use the observed Hessian. After a fit with</span>
+<span class="sd">            ``method="pirls"`` the expected hessian is used in both cases.</span>
 
 <span class="sd">            .. versionchanged:: 0.16.0</span>
 
@@ -1269,8 +1300,12 @@
 <a class="viewcode-back" href="../../../generated/statsmodels.gam.generalized_additive_model.GLMGamResults.cv.html#statsmodels.gam.generalized_additive_model.GLMGamResults.cv">[docs]</a>
     <span class="nd">@cache_readonly</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">cv</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
-        <span class="n">cv_</span> <span class="o">=</span> <span class="p">((</span><span class="bp">self</span><span class="o">.</span><span class="n">resid_pearson</span> <span class="o">/</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">hat_matrix_diag</span><span class="p">))</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
-        <span class="n">cv_</span> <span class="o">/=</span> <span class="bp">self</span><span class="o">.</span><span class="n">nobs</span>
+        <span class="c1"># hat_matrix_diag is the leverage of all freq_weights copies of an</span>
+        <span class="c1"># observation, leaving one out uses the leverage of one copy</span>
+        <span class="n">freq</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">freq_weights</span>
+        <span class="n">leverage</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">hat_matrix_diag</span> <span class="o">/</span> <span class="n">freq</span>
+        <span class="n">cv_</span> <span class="o">=</span> <span class="p">(</span><span class="n">freq</span> <span class="o">*</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">resid_pearson</span> <span class="o">/</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">-</span> <span class="n">leverage</span><span class="p">))</span> <span class="o">**</span> <span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span>
+        <span class="n">cv_</span> <span class="o">/=</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">wnobs</span>
         <span class="k">return</span> <span class="n">cv_</span></div>
 </div>
 
@@ -1368,9 +1403,8 @@
 <span class="sd">    Status: experimental. This has full unit test coverage for the core</span>
 <span class="sd">    results with Gaussian and Poisson (without offset and exposure). Other</span>
 <span class="sd">    options and additional results might not be correctly supported yet.</span>
-<span class="sd">    (Binomial with counts, i.e., with n_trials, is most likely wrong in pirls.</span>
-<span class="sd">    User specified var or freq weights are most likely also not correct for</span>
-<span class="sd">    all results.)</span>
+<span class="sd">    (User specified var or freq weights are most likely not correct for all</span>
+<span class="sd">    results.)</span>
 <span class="sd">    """</span>
 
     <span class="n">_results_class</span> <span class="o">=</span> <span class="n">GLMGamResults</span>
@@ -1675,14 +1709,27 @@
 <span class="sd">        -----</span>
 <span class="sd">        .. versionchanged:: 0.16.0</span>
 
+<span class="sd">           PIRLS, and with it ``select_penweight``, weights the observations</span>
+<span class="sd">           of a Binomial model with counts, ``endog`` with the columns</span>
+<span class="sd">           successes and failures, by the number of trials. Before, the</span>
+<span class="sd">           penalization was too strong relative to the data, ``bse``, ``edf``</span>
+<span class="sd">           and ``scale`` were wrong, and so were the estimates if the number</span>
+<span class="sd">           of trials differed between the observations.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
 <span class="sd">           PIRLS now checks the latest change in deviance rather than the</span>
 <span class="sd">           previous change. This can affect the number of iterations, the</span>
 <span class="sd">           convergence flag and the fitted estimates.</span>
 
-<span class="sd">           If some weights of the observed hessian are negative, then the</span>
-<span class="sd">           hat matrix and ``edf`` of the results use the expected hessian</span>
+<span class="sd">           The hat matrix and ``edf`` of a fit with PIRLS use the expected</span>
+<span class="sd">           hessian, on which the covariance of the parameters is based.</span>
+<span class="sd">           Before, they combined it with the observed hessian, which gave</span>
+<span class="sd">           wrong values for non-canonical link functions, see</span>
+<span class="sd">           ``GLMGamResults``. With the other methods, if some weights of the</span>
+<span class="sd">           observed hessian are negative, then the expected hessian is used</span>
 <span class="sd">           and a ``SpecificationWarning`` is issued. Before, ``edf``,</span>
-<span class="sd">           ``df_model`` and ``scale`` were nan.</span>
+<span class="sd">           ``df_model`` and ``scale`` were nan with any method.</span>
 
 <span class="sd">           Perfect separation or prediction, where the fitted mean equals</span>
 <span class="sd">           ``endog``, gives a ``PerfectSeparationWarning`` and the results,</span>
@@ -1810,8 +1857,9 @@
 
         <span class="n">nobs</span><span class="p">,</span> <span class="n">n_columns</span> <span class="o">=</span> <span class="n">wlsexog</span><span class="o">.</span><span class="n">shape</span>
 
-        <span class="c1"># prior weights of GLM, freq_weights * var_weights</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">data_weights</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">iweights</span>
+        <span class="c1"># prior weights of GLM, freq_weights * var_weights, and the number of</span>
+        <span class="c1"># trials of a binomial model</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">data_weights</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">iweights</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">n_trials</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">scaletype</span> <span class="o">=</span> <span class="n">scale</span>
         <span class="c1"># TODO: check default scale types</span>
@@ -1889,6 +1937,7 @@
             <span class="n">cov_type</span><span class="o">=</span><span class="n">cov_type</span><span class="p">,</span>
             <span class="n">cov_kwds</span><span class="o">=</span><span class="n">cov_kwds</span><span class="p">,</span>
             <span class="n">use_t</span><span class="o">=</span><span class="n">use_t</span><span class="p">,</span>
+            <span class="n">observed_cov</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
         <span class="p">)</span>
 
         <span class="n">glm_results</span><span class="o">.</span><span class="n">method</span> <span class="o">=</span> <span class="s2">"PIRLS"</span>
@@ -2033,7 +2082,7 @@
         <span class="c1"># mean diagonal as X'WX, on its columns with a nonzero penalty, at the</span>
         <span class="c1"># starting mu of pirls</span>
         <span class="n">mu</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">family</span><span class="o">.</span><span class="n">starting_mu</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">)</span>
-        <span class="n">weights</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">iweights</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">family</span><span class="o">.</span><span class="n">weights</span><span class="p">(</span><span class="n">mu</span><span class="p">)</span>
+        <span class="n">weights</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">iweights</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">n_trials</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">family</span><span class="o">.</span><span class="n">weights</span><span class="p">(</span><span class="n">mu</span><span class="p">)</span>
         <span class="n">xwx_diag</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">einsum</span><span class="p">(</span><span class="s2">"ij,i,ij-&gt;j"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">,</span> <span class="n">weights</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">exog</span><span class="p">)</span>
         <span class="n">log_alpha_scale</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">k_smooths</span><span class="p">)</span>
         <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">smoother</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">smoother</span><span class="o">.</span><span class="n">smoothers</span><span class="p">):</span>
@@ -2144,9 +2193,10 @@
 <span class="sd">            instance of a cross-validation iterator, by default this is a</span>
 <span class="sd">            KFold instance</span>
 <span class="sd">        cost : callable, optional</span>
-<span class="sd">            default is mean squared error. The cost function to evaluate the</span>
-<span class="sd">            prediction error for the left out sample. This should take two</span>
-<span class="sd">            arrays as argument and return one float.</span>
+<span class="sd">            The cost function to evaluate the prediction error for the left out</span>
+<span class="sd">            sample. This should take two arrays, the observed and the predicted</span>
+<span class="sd">            values, and return one float. The default is the Euclidean norm of</span>
+<span class="sd">            their difference divided by the number of observations.</span>
 <span class="sd">        k_folds : int, optional</span>
 <span class="sd">            number of folds if default Kfold iterator is used.</span>
 <span class="sd">            This is ignored if ``cv_iterator`` is not None.</span>
@@ -2172,6 +2222,20 @@
 <span class="sd">        -----</span>
 <span class="sd">        The default alphas are defined as</span>
 <span class="sd">        ``alphas = [np.logspace(0, 7, k_grid) for _ in range(k_smooths)]``</span>
+
+<span class="sd">        The models of the folds have the ``family``, ``var_weights``,</span>
+<span class="sd">        ``freq_weights``, ``offset`` and ``exposure`` of this model, the last</span>
+<span class="sd">        four restricted to the observations of the training sample. For a</span>
+<span class="sd">        Binomial model with counts, ``cost`` compares proportions. `cost` is</span>
+<span class="sd">        not weighted.</span>
+
+<span class="sd">        .. versionchanged:: 0.16.0</span>
+
+<span class="sd">           The models of the folds use the family, weights, offset and</span>
+<span class="sd">           exposure of this model. Before, they were Gaussian models without</span>
+<span class="sd">           weights, offset and exposure, so that the selected penalization of</span>
+<span class="sd">           other models was that of a different model. The folds are also the</span>
+<span class="sd">           same for all values of alpha.</span>
 <span class="sd">        """</span>
 
         <span class="k">if</span> <span class="n">cost</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
@@ -2188,12 +2252,21 @@
         <span class="n">gam_cv</span> <span class="o">=</span> <span class="n">MultivariateGAMCVPath</span><span class="p">(</span>
             <span class="n">smoother</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">smoother</span><span class="p">,</span>
             <span class="n">alphas</span><span class="o">=</span><span class="n">alphas</span><span class="p">,</span>
-            <span class="n">gam</span><span class="o">=</span><span class="n">GLMGam</span><span class="p">,</span>
+            <span class="n">gam</span><span class="o">=</span><span class="n">partial</span><span class="p">(</span><span class="n">GLMGam</span><span class="p">,</span> <span class="n">family</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">family</span><span class="p">),</span>
             <span class="n">cost</span><span class="o">=</span><span class="n">cost</span><span class="p">,</span>
             <span class="n">endog</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">endog</span><span class="p">,</span>
             <span class="n">exog</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">exog_linear</span><span class="p">,</span>
             <span class="n">cv_iterator</span><span class="o">=</span><span class="n">cv_iterator</span><span class="p">,</span>
         <span class="p">)</span>
+        <span class="c1"># endog of a Binomial model with counts is the proportion, the number</span>
+        <span class="c1"># of trials becomes part of the var_weights</span>
+        <span class="n">data_kwds</span> <span class="o">=</span> <span class="p">{</span>
+            <span class="s2">"var_weights"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">var_weights</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">n_trials</span><span class="p">,</span>
+            <span class="s2">"freq_weights"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">freq_weights</span><span class="p">,</span>
+        <span class="p">}</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_has_offset</span> <span class="ow">or</span> <span class="bp">self</span><span class="o">.</span><span class="n">_has_exposure</span><span class="p">:</span>
+            <span class="n">data_kwds</span><span class="p">[</span><span class="s2">"offset"</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_offset_exposure</span>
+        <span class="n">gam_cv</span><span class="o">.</span><span class="n">_data_kwds</span> <span class="o">=</span> <span class="n">data_kwds</span>
         <span class="n">gam_cv_res</span> <span class="o">=</span> <span class="n">gam_cv</span><span class="o">.</span><span class="n">fit</span><span class="p">()</span>
 
         <span class="k">return</span> <span class="n">gam_cv_res</span><span class="o">.</span><span class="n">alpha_cv</span><span class="p">,</span> <span class="n">gam_cv_res</span></div>
