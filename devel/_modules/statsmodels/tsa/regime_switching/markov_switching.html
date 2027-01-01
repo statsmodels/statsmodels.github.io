@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   
-    <title>statsmodels.tsa.regime_switching.markov_switching &#8212; statsmodels 0.16.0 (+8522)</title>
+    <title>statsmodels.tsa.regime_switching.markov_switching &#8212; statsmodels 0.16.0 (+8526)</title>
   <link rel="icon" type="image/png" sizes="32x32" href="../../../../_static/icons/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="../../../../_static/icons/favicon-16x16.png">
   <link rel="manifest" href="../../../../_static/icons/site.webmanifest">
@@ -71,7 +71,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="0.16.0 (+8522)" />
+  <meta name="docsearch:version" content="0.16.0 (+8526)" />
     <meta name="docbuild:last-update" content="Jan 01, 2027"/>
   
     
@@ -1940,6 +1940,24 @@
 <span class="sd">        start_params : array_like, optional</span>
 <span class="sd">            Initial guess of the solution for the loglikelihood maximization.</span>
 <span class="sd">            If None, the default is given by Model.start_params.</span>
+<span class="sd">            `MarkovRegression` and `MarkovAutoregression` also estimate</span>
+<span class="sd">            start parameters from regimes of equal size, formed by the order</span>
+<span class="sd">            of the least squares residuals and by consecutive periods. If one</span>
+<span class="sd">            of these has, after 20 EM iterations, a log-likelihood more than</span>
+<span class="sd">            0.1 above that of the default, the optimizer is run from it too,</span>
+<span class="sd">            and its result is returned if the log-likelihood is more than 0.01</span>
+<span class="sd">            above that of the run from the default. With time-varying</span>
+<span class="sd">            transition probabilities, the second run starts from the</span>
+<span class="sd">            parameters after the 20 iterations, of the default or of the</span>
+<span class="sd">            others. This is not done with `search_reps` or ``em_iter=0``.</span>
+
+<span class="sd">            .. versionchanged:: 0.16.0</span>
+
+<span class="sd">               Before, only Model.start_params was used, from which the</span>
+<span class="sd">               optimizer often stopped far from the maximum, for example with</span>
+<span class="sd">               a series whose mean is far from zero, without a warning.</span>
+<span class="sd">               Where the estimates of a fit with the default start parameters</span>
+<span class="sd">               change, the regimes can be in another order.</span>
 <span class="sd">        transformed : bool, optional</span>
 <span class="sd">            Whether or not `start_params` is already transformed. Default is</span>
 <span class="sd">            True.</span>
@@ -2014,6 +2032,15 @@
 <span class="sd">               the current regime, so the parameters after the EM steps (also</span>
 <span class="sd">               those of ``search_iter``), and the estimates that the optimizer</span>
 <span class="sd">               reaches from them, can change.</span>
+
+<span class="sd">            .. versionchanged:: 0.16.0</span>
+
+<span class="sd">               The EM step of `MarkovRegression` and `MarkovAutoregression`</span>
+<span class="sd">               estimates the regression coefficients that do not switch</span>
+<span class="sd">               together with those that do. It estimated them without the</span>
+<span class="sd">               others, so that in models with, for example,</span>
+<span class="sd">               ``switching_exog=False`` the optimizer could stop far from the</span>
+<span class="sd">               maximum.</span>
 <span class="sd">        search_reps : int, optional</span>
 <span class="sd">            Number of randomly drawn search parameters that are drawn around</span>
 <span class="sd">            `start_params` to try and improve starting parameters. Default is</span>
@@ -2056,7 +2083,8 @@
 <span class="sd">               ``LinAlgError`` from the next EM iteration.</span>
 <span class="sd">        """</span>
 
-        <span class="k">if</span> <span class="n">start_params</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">default_start</span> <span class="o">=</span> <span class="n">start_params</span> <span class="ow">is</span> <span class="kc">None</span>
+        <span class="k">if</span> <span class="n">default_start</span><span class="p">:</span>
             <span class="n">start_params</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">start_params</span>
             <span class="n">transformed</span> <span class="o">=</span> <span class="kc">True</span>
         <span class="k">else</span><span class="p">:</span>
@@ -2074,6 +2102,63 @@
             <span class="p">)</span>
             <span class="n">transformed</span> <span class="o">=</span> <span class="kc">True</span>
 
+        <span class="c1"># The EM algorithm and the optimizer find a local maximum, so try</span>
+        <span class="c1"># other start parameters as well as the default</span>
+        <span class="n">starts</span> <span class="o">=</span> <span class="p">[</span><span class="n">start_params</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">default_start</span> <span class="ow">and</span> <span class="n">em_iter</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">search_reps</span><span class="p">:</span>
+            <span class="n">starts</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_default_starts</span><span class="p">(</span><span class="n">start_params</span><span class="p">)</span>
+
+        <span class="n">optimizer_kwds</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span>
+            <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span>
+            <span class="n">maxiter</span><span class="o">=</span><span class="n">maxiter</span><span class="p">,</span>
+            <span class="n">full_output</span><span class="o">=</span><span class="n">full_output</span><span class="p">,</span>
+            <span class="n">disp</span><span class="o">=</span><span class="n">disp</span><span class="p">,</span>
+            <span class="n">callback</span><span class="o">=</span><span class="n">callback</span><span class="p">,</span>
+            <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">starts</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="n">mlefit</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_fit_start</span><span class="p">(</span>
+                <span class="n">starts</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">transformed</span><span class="p">,</span> <span class="n">em_iter</span><span class="p">,</span> <span class="o">**</span><span class="n">optimizer_kwds</span>
+            <span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">mlefit</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_fit_best</span><span class="p">(</span><span class="n">starts</span><span class="p">,</span> <span class="n">em_iter</span><span class="p">,</span> <span class="o">**</span><span class="n">optimizer_kwds</span><span class="p">)</span>
+
+        <span class="c1"># Just return the fitted parameters if requested</span>
+        <span class="k">if</span> <span class="n">return_params</span><span class="p">:</span>
+            <span class="n">result</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">transform_params</span><span class="p">(</span><span class="n">mlefit</span><span class="o">.</span><span class="n">params</span><span class="p">)</span>
+        <span class="c1"># Otherwise construct the results class if desired</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">result</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">smooth</span><span class="p">(</span>
+                <span class="n">mlefit</span><span class="o">.</span><span class="n">params</span><span class="p">,</span> <span class="n">transformed</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">cov_type</span><span class="o">=</span><span class="n">cov_type</span><span class="p">,</span> <span class="n">cov_kwds</span><span class="o">=</span><span class="n">cov_kwds</span>
+            <span class="p">)</span>
+
+            <span class="n">result</span><span class="o">.</span><span class="n">mlefit</span> <span class="o">=</span> <span class="n">mlefit</span>
+            <span class="n">result</span><span class="o">.</span><span class="n">mle_retvals</span> <span class="o">=</span> <span class="n">mlefit</span><span class="o">.</span><span class="n">mle_retvals</span>
+            <span class="n">result</span><span class="o">.</span><span class="n">mle_settings</span> <span class="o">=</span> <span class="n">mlefit</span><span class="o">.</span><span class="n">mle_settings</span>
+
+        <span class="k">return</span> <span class="n">result</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_fit_start</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">start_params</span><span class="p">,</span> <span class="n">transformed</span><span class="p">,</span> <span class="n">em_iter</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        EM iterations followed by the optimizer from start parameters</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        start_params : ndarray</span>
+<span class="sd">            The start parameters.</span>
+<span class="sd">        transformed : bool</span>
+<span class="sd">            Whether or not `start_params` is already transformed.</span>
+<span class="sd">        em_iter : int</span>
+<span class="sd">            The number of EM iterations, none with time-varying transition</span>
+<span class="sd">            probabilities.</span>
+<span class="sd">        **kwargs</span>
+<span class="sd">            Passed to `LikelihoodModel.fit`.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        LikelihoodModelResults</span>
+<span class="sd">            The results of the optimizer, with unconstrained parameters.</span>
+<span class="sd">        """</span>
         <span class="c1"># Get better start params through EM algorithm</span>
         <span class="k">if</span> <span class="n">em_iter</span> <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">tvtp</span><span class="p">:</span>
             <span class="n">em_params</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_fit_em</span><span class="p">(</span>
@@ -2090,33 +2175,33 @@
             <span class="n">start_params</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">untransform_params</span><span class="p">(</span><span class="n">start_params</span><span class="p">)</span>
 
         <span class="c1"># Maximum likelihood estimation by scoring</span>
-        <span class="n">fargs</span> <span class="o">=</span> <span class="p">(</span><span class="kc">False</span><span class="p">,)</span>
-        <span class="n">mlefit</span> <span class="o">=</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span>
-            <span class="n">start_params</span><span class="p">,</span>
-            <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span>
-            <span class="n">fargs</span><span class="o">=</span><span class="n">fargs</span><span class="p">,</span>
-            <span class="n">maxiter</span><span class="o">=</span><span class="n">maxiter</span><span class="p">,</span>
-            <span class="n">full_output</span><span class="o">=</span><span class="n">full_output</span><span class="p">,</span>
-            <span class="n">disp</span><span class="o">=</span><span class="n">disp</span><span class="p">,</span>
-            <span class="n">callback</span><span class="o">=</span><span class="n">callback</span><span class="p">,</span>
-            <span class="n">skip_hessian</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-            <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
-        <span class="p">)</span>
+        <span class="k">return</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">fit</span><span class="p">(</span><span class="n">start_params</span><span class="p">,</span> <span class="n">fargs</span><span class="o">=</span><span class="p">(</span><span class="kc">False</span><span class="p">,),</span> <span class="n">skip_hessian</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
 
-        <span class="c1"># Just return the fitted parameters if requested</span>
-        <span class="k">if</span> <span class="n">return_params</span><span class="p">:</span>
-            <span class="n">result</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">transform_params</span><span class="p">(</span><span class="n">mlefit</span><span class="o">.</span><span class="n">params</span><span class="p">)</span>
-        <span class="c1"># Otherwise construct the results class if desired</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="n">result</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">smooth</span><span class="p">(</span>
-                <span class="n">mlefit</span><span class="o">.</span><span class="n">params</span><span class="p">,</span> <span class="n">transformed</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">cov_type</span><span class="o">=</span><span class="n">cov_type</span><span class="p">,</span> <span class="n">cov_kwds</span><span class="o">=</span><span class="n">cov_kwds</span>
-            <span class="p">)</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_fit_best</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">starts</span><span class="p">,</span> <span class="n">em_iter</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        The best of the fits from several (constrained) start parameters</span>
 
-            <span class="n">result</span><span class="o">.</span><span class="n">mlefit</span> <span class="o">=</span> <span class="n">mlefit</span>
-            <span class="n">result</span><span class="o">.</span><span class="n">mle_retvals</span> <span class="o">=</span> <span class="n">mlefit</span><span class="o">.</span><span class="n">mle_retvals</span>
-            <span class="n">result</span><span class="o">.</span><span class="n">mle_settings</span> <span class="o">=</span> <span class="n">mlefit</span><span class="o">.</span><span class="n">mle_settings</span>
+<span class="sd">        The result of the first one, the default, is returned unless another</span>
+<span class="sd">        has a log-likelihood that is more than 0.01 larger. Only the warnings</span>
+<span class="sd">        of the returned fit are issued.</span>
+<span class="sd">        """</span>
+        <span class="n">best_llf</span> <span class="o">=</span> <span class="n">best_fit</span> <span class="o">=</span> <span class="n">best_warnings</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">for</span> <span class="n">start_params</span> <span class="ow">in</span> <span class="n">starts</span><span class="p">:</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="k">with</span> <span class="n">warnings</span><span class="o">.</span><span class="n">catch_warnings</span><span class="p">(</span><span class="n">record</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="k">as</span> <span class="n">caught</span><span class="p">:</span>
+                    <span class="n">warnings</span><span class="o">.</span><span class="n">simplefilter</span><span class="p">(</span><span class="s2">"always"</span><span class="p">)</span>
+                    <span class="n">mlefit</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_fit_start</span><span class="p">(</span><span class="n">start_params</span><span class="p">,</span> <span class="kc">True</span><span class="p">,</span> <span class="n">em_iter</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
+                    <span class="n">llf</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span><span class="p">(</span><span class="n">mlefit</span><span class="o">.</span><span class="n">params</span><span class="p">,</span> <span class="n">transformed</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+            <span class="k">except</span> <span class="p">(</span><span class="ne">ValueError</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">LinAlgError</span><span class="p">):</span>
+                <span class="k">if</span> <span class="n">best_fit</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="k">raise</span>
+                <span class="k">continue</span>
+            <span class="k">if</span> <span class="n">best_fit</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">llf</span> <span class="o">&gt;</span> <span class="n">best_llf</span> <span class="o">+</span> <span class="mf">0.01</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">isnan</span><span class="p">(</span><span class="n">best_llf</span><span class="p">):</span>
+                <span class="n">best_llf</span><span class="p">,</span> <span class="n">best_fit</span><span class="p">,</span> <span class="n">best_warnings</span> <span class="o">=</span> <span class="n">llf</span><span class="p">,</span> <span class="n">mlefit</span><span class="p">,</span> <span class="n">caught</span>
 
-        <span class="k">return</span> <span class="n">result</span>
+        <span class="k">for</span> <span class="n">w</span> <span class="ow">in</span> <span class="n">best_warnings</span><span class="p">:</span>
+            <span class="n">warnings</span><span class="o">.</span><span class="n">warn_explicit</span><span class="p">(</span><span class="n">w</span><span class="o">.</span><span class="n">message</span><span class="p">,</span> <span class="n">w</span><span class="o">.</span><span class="n">category</span><span class="p">,</span> <span class="n">w</span><span class="o">.</span><span class="n">filename</span><span class="p">,</span> <span class="n">w</span><span class="o">.</span><span class="n">lineno</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">best_fit</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_fit_em</span><span class="p">(</span>
         <span class="bp">self</span><span class="p">,</span>
@@ -2348,6 +2433,73 @@
 <span class="sd">            parameters before the EM iterations.</span>
 <span class="sd">        """</span>
         <span class="k">return</span> <span class="kc">True</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_start_regimes</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Regimes of the observations from which `fit` computes start parameters</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        list of ndarray</span>
+<span class="sd">            Assignments of the observations to the regimes, each compared</span>
+<span class="sd">            with the default start parameters, none in the base class.</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="p">[]</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_default_starts</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">start_params</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        The start parameters from which `fit` runs the optimizer by default</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        start_params : ndarray</span>
+<span class="sd">            The (constrained) default start parameters.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        list of ndarray</span>
+<span class="sd">            `start_params`, and the parameters of one of `_start_regimes` if</span>
+<span class="sd">            their log-likelihood after 20 EM iterations is more than 0.1</span>
+<span class="sd">            larger. With time-varying transition probabilities, for which fit</span>
+<span class="sd">            does not run the EM algorithm, the second entry has the parameters</span>
+<span class="sd">            after the iterations, of `start_params` if the others are not</span>
+<span class="sd">            better. `start_params` is left out if its EM iterations fail.</span>
+<span class="sd">        """</span>
+        <span class="n">candidates</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_start_regimes</span><span class="p">()</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">candidates</span><span class="p">:</span>
+            <span class="k">return</span> <span class="p">[</span><span class="n">start_params</span><span class="p">]</span>
+
+        <span class="n">other</span><span class="p">,</span> <span class="n">other_llf</span><span class="p">,</span> <span class="n">default_fails</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="o">-</span><span class="n">np</span><span class="o">.</span><span class="n">inf</span><span class="p">,</span> <span class="kc">True</span>
+        <span class="k">with</span> <span class="n">warnings</span><span class="o">.</span><span class="n">catch_warnings</span><span class="p">():</span>
+            <span class="c1"># The EM steps of fit warn again</span>
+            <span class="n">warnings</span><span class="o">.</span><span class="n">simplefilter</span><span class="p">(</span><span class="s2">"ignore"</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">regimes</span> <span class="ow">in</span> <span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="o">*</span><span class="n">candidates</span><span class="p">]:</span>
+                <span class="k">try</span><span class="p">:</span>
+                    <span class="k">if</span> <span class="n">regimes</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                        <span class="n">params</span> <span class="o">=</span> <span class="n">start_params</span>
+                    <span class="k">else</span><span class="p">:</span>
+                        <span class="n">params</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_start_params_from_regimes</span><span class="p">(</span><span class="n">regimes</span><span class="p">)</span>
+                    <span class="n">em_params</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_fit_em</span><span class="p">(</span><span class="n">params</span><span class="p">,</span> <span class="n">maxiter</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span> <span class="n">tolerance</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+                    <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_em_params_usable</span><span class="p">(</span><span class="n">em_params</span><span class="p">):</span>
+                        <span class="k">if</span> <span class="n">regimes</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                            <span class="c1"># fit starts the optimizer at the default</span>
+                            <span class="k">return</span> <span class="p">[</span><span class="n">start_params</span><span class="p">]</span>
+                        <span class="k">continue</span>
+                    <span class="n">llf</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">loglike</span><span class="p">(</span><span class="n">em_params</span><span class="p">)</span>
+                <span class="k">except</span> <span class="p">(</span><span class="ne">ValueError</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">LinAlgError</span><span class="p">):</span>
+                    <span class="k">continue</span>
+                <span class="k">if</span> <span class="n">regimes</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="n">default_fails</span> <span class="o">=</span> <span class="kc">False</span>
+                    <span class="n">other_llf</span> <span class="o">=</span> <span class="n">llf</span> <span class="o">+</span> <span class="mf">0.1</span>
+                    <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">tvtp</span><span class="p">:</span>
+                        <span class="n">other</span> <span class="o">=</span> <span class="n">em_params</span>
+                <span class="k">elif</span> <span class="n">llf</span> <span class="o">&gt;</span> <span class="n">other_llf</span><span class="p">:</span>
+                    <span class="n">other</span> <span class="o">=</span> <span class="n">em_params</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">tvtp</span> <span class="k">else</span> <span class="n">params</span>
+                    <span class="n">other_llf</span> <span class="o">=</span> <span class="n">llf</span>
+
+        <span class="k">if</span> <span class="n">other</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">return</span> <span class="p">[</span><span class="n">start_params</span><span class="p">]</span>
+        <span class="k">return</span> <span class="p">[</span><span class="n">other</span><span class="p">]</span> <span class="k">if</span> <span class="n">default_fails</span> <span class="k">else</span> <span class="p">[</span><span class="n">start_params</span><span class="p">,</span> <span class="n">other</span><span class="p">]</span>
 
     <span class="nd">@property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">start_params</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
